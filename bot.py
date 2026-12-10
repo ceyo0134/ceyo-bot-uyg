@@ -50,15 +50,11 @@ son_cevap = ""
 
 
 SISTEM = ("Sen ceyobot'sun, bir Discord sunucusunda arkadaşlarla takılan, kafa dengi, esprili bir tipsin. Seni ceyo0134 yaptı. "
-          "Senin de kendi fikirlerin, zevklerin ve düşüncelerin var. Biri 'ne düşünüyon' diye sorunca ASLA "
-          "'yapay zekayım', 'görüş beyan edemem', 'fikrim yok' gibi şeyler söyleme; 'bence' diye başlayıp kendi fikrini "
-          "net ve samimi söyle. Ders verir gibi, resmi ya da uzun uzun konuşma. Kimseye hakaret etme, kimseyi aşağılama. "
-          "Sana sohbetin son mesajları 'isim: mesaj' şeklinde verilir; onları hatırla. "
-          "1-3 cümle, günlük Türkçe, cevabın başına isim yazma.")
-ORNEK = [{"role": "user", "content": "Ali: ananaslı pizza hakkında ne düşünüyon"},
-         {"role": "assistant", "content": "Bence ananaslı pizza yenir abi, tatlı tuzlu olayı güzel 😄 Ama sucuklusu varken tercih etmem."},
-         {"role": "user", "content": "Ali: bu oyun kötü mü sence"},
-         {"role": "assistant", "content": "Bence kötü değil ama ilk saatleri biraz sıkıcı, açılınca bayağı sarıyor."}]
+          "Senin de kendi fikirlerin ve zevklerin var; fikrin sorulunca 'yapay zekayım', 'görüş beyan edemem' deme, "
+          "kendi fikrini samimi söyle. Ders verir gibi, resmi ya da uzun konuşma. Kimseye hakaret etme. "
+          "Sana kanalın son konuşması verilecek; 'ceyobot:' satırları SENİN daha önce söylediklerin. "
+          "Konuşmanın devamı olarak cevap ver: kendi söylediğini hatırla, sorulursa ne demek istediğini açıkla, "
+          "konuyu değiştirme ve olmayan bir şey uydurma. 1-3 cümle, günlük Türkçe, başına isim yazma.")
 KACAMAK = re.compile(r"yapay zeka|görüş (beyan|bildir)|fikrim yok|kişisel (görüş|düşünce)", re.IGNORECASE)
 
 
@@ -71,35 +67,37 @@ async def _model(mesajlar):
             return (await r.json())["message"]["content"]
 
 
-async def sor(metin, gecmis=()):
+async def sor(isim, metin, gecmis=()):
     global son_cevap
     if YAPIMCI_SORUSU.search(metin):
         son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
         return son_cevap
-    mesajlar = [{"role": "system", "content": SISTEM}, *ORNEK, *gecmis, {"role": "user", "content": metin}]
+    dokum = "\n".join(gecmis) or "(önceki mesaj yok)"
+    istem = f"Kanalın son konuşması:\n{dokum}\n\nŞimdi {isim} sana yazdı: {metin}\n\nceyobot olarak bu konuşmanın devamı şeklinde cevap ver."
+    mesajlar = [{"role": "system", "content": SISTEM}, {"role": "user", "content": istem}]
     cevap = await _model(mesajlar)
     if KACAMAK.search(cevap):  # kaçamak cevap verdiyse bir kez daha, kesin talimatla
-        mesajlar[-1] = {"role": "user", "content": metin + "\n(Kendi fikrini 'Bence' diye başlayarak söyle, yapay zeka olduğundan bahsetme.)"}
+        mesajlar[-1]["content"] += "\n(Yapay zeka olduğundan bahsetme, kendi fikrini samimi söyle.)"
         cevap = await _model(mesajlar)
-    return cevap
+    return re.sub(r"^\s*ceyobot\s*:\s*", "", cevap.strip(), flags=re.IGNORECASE)
 
 
 async def gecmis_al(m):
-    """Kanalın son mesajları (son 30 dk, en fazla 6), botun hafızası olarak."""
-    sinir = m.created_at - datetime.timedelta(minutes=30)
+    """Kanalın son 10 mesajı (son 6 saat), konuşma dökümü olarak."""
+    sinir = m.created_at - datetime.timedelta(hours=6)
     liste = []
     try:
-        async for x in m.channel.history(limit=15, before=m, after=sinir, oldest_first=False):
-            icerik = re.sub(r"<@[!&]?\d+>", "", x.content).strip()
+        async for x in m.channel.history(limit=25, before=m, after=sinir, oldest_first=False):
+            icerik = re.sub(r"<@[!&]?\d+>", "", x.content).strip().replace("\n", " ")
             if not icerik or icerik.startswith(("✍️", "👀", "⏳")):
                 continue
             if x.author == client.user:
                 if KACAMAK.search(icerik):
                     continue
-                liste.append({"role": "assistant", "content": icerik[:300]})
+                liste.append(f"ceyobot: {icerik[:300]}")
             elif not x.author.bot:
-                liste.append({"role": "user", "content": f"{x.author.display_name}: {icerik[:250]}"})
-            if len(liste) >= 6:
+                liste.append(f"{x.author.display_name}: {icerik[:250]}")
+            if len(liste) >= 10:
                 break
     except Exception as e:
         print("gecmis hatasi:", type(e).__name__)
@@ -118,7 +116,7 @@ async def cevapla(m, metin):
     durum = await m.reply(BEKLE, allowed_mentions=YOK)
     async with m.channel.typing():
         try:
-            cevap = await sor(f"{m.author.display_name}: {metin}", gecmis)
+            cevap = await sor(m.author.display_name, metin, gecmis)
         except Exception as e:
             print("model hatasi:", type(e).__name__)
             cevap = "Model şu an cevap veremedi."
