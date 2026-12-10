@@ -4,7 +4,7 @@ from discord import app_commands
 from dotenv import load_dotenv
 
 load_dotenv()
-OWNER_ID = int(os.environ["OWNER_ID"])
+OWNER_ID = int(os.environ.get("OWNER_ID") or 0)
 
 client = discord.Client(intents=discord.Intents.default())
 tree = app_commands.CommandTree(client)
@@ -30,6 +30,9 @@ async def panel(i: discord.Interaction):
 
 @client.event
 async def setup_hook():
+    global OWNER_ID
+    if not OWNER_ID:
+        OWNER_ID = (await client.application_info()).owner.id
     await tree.sync()
 
 
