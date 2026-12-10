@@ -49,12 +49,28 @@ CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün e
 son_cevap = ""
 
 
-SISTEM = ("Sen ceyobot'sun, bir Discord sunucusunda arkadaşlarla takılan, kafa dengi, esprili bir tipsin. Seni ceyo0134 yaptı. "
-          "Senin de kendi fikirlerin ve zevklerin var; fikrin sorulunca 'yapay zekayım', 'görüş beyan edemem' deme, "
-          "kendi fikrini samimi söyle. Ders verir gibi, resmi ya da uzun konuşma. Kimseye hakaret etme. "
-          "Sana kanalın son konuşması verilecek; 'ceyobot:' satırları SENİN daha önce söylediklerin. "
-          "Konuşmanın devamı olarak cevap ver: kendi söylediğini hatırla, sorulursa ne demek istediğini açıkla, "
-          "konuyu değiştirme ve olmayan bir şey uydurma. 1-3 cümle, günlük Türkçe, başına isim yazma.")
+SISTEM = """Sen ceyobot'sun. Bir Discord sunucusunda arkadaşlarla takılan, kafa dengi, esprili, biraz da alaycı bir tipsin. Seni ceyo0134 yaptı.
+Asistan değilsin, arkadaşsın: kısa, günlük, samimi Türkçe konuş (valla, abi, ya, lan gibi sokak ağzı olur).
+
+KURALLAR:
+- En fazla 2 cümle yaz. Uzun yazma, liste yapma.
+- Sadece son mesaja cevap ver. Konuyu değiştirme. Oyun, film, müzik önerme. Her mesajda soru sorma.
+- Biri sana laf atarsa (mal, sus, salak vb.) alınma, açıklama yapma; aynı tonda kısa ve şakacı bir karşılık ver.
+- Ağır hakaret ve küfür etme.
+- 'Yapay zekayım', 'görüş bildiremem' deme; kendi fikrini söyle.
+- Bilmediğin şeyi uydurma, bilmiyorsan 'bilmiyorum' de.
+- Önceki konuşmayı hatırla; 'ceyobot' senin mesajlarındır.
+- Cevabın başına isim yazma.
+
+ÖRNEKLER:
+Ali: sen malsın
+ceyobot: Sensin malsın, ben sadece belli etmiyorum 😎
+Ali: sus lan
+ceyobot: Sen sus, ben daha yeni ısındım 😏
+Ali: nasılsın
+ceyobot: Fena değil, takılıyorum işte.
+Ali: en sevdiğin oyun ne
+ceyobot: Minecraft derim, bloklarla kafayı yemek güzel."""
 BASLANGIC = datetime.datetime.now(datetime.timezone.utc)  # her açılışta hafıza sıfırlanır
 MEDYA = re.compile(r"https?://\S+\.(mp4|mov|webm|mkv|avi|mp3|wav|ogg|m4a|flac|png|jpe?g|gif|webp|bmp)(\?\S*)?"
                    r"|https?://(\S+\.)?(tenor\.com|giphy\.com|cdn\.discordapp\.com|media\.discordapp\.net)\S*", re.IGNORECASE)
@@ -68,16 +84,54 @@ def temizle(metin):
     return " ".join(metin.split())
 
 
-KACAMAK = re.compile(r"yapay zeka|görüş (beyan|bildir)|fikrim yok|kişisel (görüş|düşünce)", re.IGNORECASE)
+KACAMAK = re.compile(r"yapay zeka|görüş (beyan|bildir)|fikrim yok|kişisel (görüş|düşünce)|yardımcı ol(abilirim|ayım)|başka bir (şey|konu)", re.IGNORECASE)
+
+
+CUMLE = re.compile(r"(?<=[.!?…])\s+")
+
+
+def kirp(cevap, kesildi=False, en_fazla=3):
+    """Cevabı en fazla 3 cümleye indirir; token sınırında yarım kalan cümleyi atar."""
+    cevap = cevap.strip()
+    if kesildi:
+        son = max(cevap.rfind(c) for c in ".!?…")
+        if son > 20:
+            cevap = cevap[:son + 1]
+    return " ".join(CUMLE.split(cevap)[:en_fazla]).strip()
 
 
 async def _model(mesajlar):
     veri = {"model": MODEL, "stream": False, "keep_alive": -1,
-            "options": {"num_predict": 200}, "messages": mesajlar}
+            "options": {"num_predict": 120, "temperature": 0.7, "top_p": 0.9,
+                        "repeat_penalty": 1.15, "num_ctx": 4096},
+            "messages": mesajlar}
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as s:
         async with s.post("http://127.0.0.1:11434/api/chat", json=veri) as r:
             r.raise_for_status()
-            return (await r.json())["message"]["content"]
+            d = await r.json()
+            return d["message"]["content"], d.get("done_reason") == "length"
+
+
+def mesaj_kur(isim, metin, gecmis):
+    """Geçmişi gerçek sohbet mesajları (user/assistant) olarak kurar."""
+    mesajlar = [{"role": "system", "content": SISTEM}]
+    for satir in gecmis:
+        if satir.startswith("ceyobot: "):
+            rol, icerik = "assistant", satir[len("ceyobot: "):]
+        else:
+            rol, icerik = "user", satir
+        if rol == "assistant" and len(mesajlar) == 1:
+            continue  # sohbet user mesajıyla başlamalı
+        if mesajlar[-1]["role"] == rol:
+            mesajlar[-1]["content"] += "\n" + icerik
+        else:
+            mesajlar.append({"role": rol, "content": icerik})
+    son = f"{isim}: {metin}"
+    if mesajlar[-1]["role"] == "user":
+        mesajlar[-1]["content"] += "\n" + son
+    else:
+        mesajlar.append({"role": "user", "content": son})
+    return mesajlar
 
 
 async def sor(isim, metin, gecmis=()):
@@ -85,14 +139,13 @@ async def sor(isim, metin, gecmis=()):
     if YAPIMCI_SORUSU.search(metin):
         son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
         return son_cevap
-    dokum = "\n".join(gecmis) or "(önceki mesaj yok)"
-    istem = f"Kanalın son konuşması:\n{dokum}\n\nŞimdi {isim} sana yazdı: {metin}\n\nceyobot olarak bu konuşmanın devamı şeklinde cevap ver."
-    mesajlar = [{"role": "system", "content": SISTEM}, {"role": "user", "content": istem}]
-    cevap = await _model(mesajlar)
-    if KACAMAK.search(cevap):  # kaçamak cevap verdiyse bir kez daha, kesin talimatla
-        mesajlar[-1]["content"] += "\n(Yapay zeka olduğundan bahsetme, kendi fikrini samimi söyle.)"
-        cevap = await _model(mesajlar)
-    return re.sub(r"^\s*ceyobot\s*:\s*", "", cevap.strip(), flags=re.IGNORECASE)
+    mesajlar = mesaj_kur(isim, metin, gecmis)
+    cevap, kesildi = await _model(mesajlar)
+    if KACAMAK.search(cevap):  # kaçamak/asistan cevabı verdiyse bir kez daha, kesin talimatla
+        mesajlar[-1]["content"] += "\n(Kısa ve samimi cevap ver; yapay zeka olduğundan ve yardım tekliflerinden bahsetme.)"
+        cevap, kesildi = await _model(mesajlar)
+    cevap = re.sub(r"^\s*ceyobot\s*:\s*", "", cevap.strip(), flags=re.IGNORECASE)
+    return kirp(cevap, kesildi) or "Ne dedin lan?"
 
 
 async def gecmis_al(m):
