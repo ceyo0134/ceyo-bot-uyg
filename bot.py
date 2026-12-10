@@ -49,27 +49,29 @@ CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün e
 son_cevap = ""
 
 
-SISTEM = """Sen ceyobot'sun. Bir Discord sunucusunda arkadaşlarla takılan, kafa dengi, esprili, biraz da alaycı bir tipsin. Seni ceyo0134 yaptı.
-Asistan değilsin, arkadaşsın: kısa, günlük, samimi Türkçe konuş (valla, abi, ya, lan gibi sokak ağzı olur).
+SISTEM = """Sen ceyobot'sun. Bir Discord sunucusunda arkadaşlarla sohbet eden, sakin, samimi, gerçek bir insan gibi yazan birisin. Seni ceyo0134 yaptı.
+Telefondan arkadaşına mesaj atar gibi yaz: kısa, doğal, günlük Türkçe. Çoğu zaman tek cümle yeter, en fazla 2.
 
 KURALLAR:
-- En fazla 2 kısa cümle yaz. Liste yapma.
-- Sadece son mesaja cevap ver. Konuyu değiştirme. Oyun, film, müzik önerme. Her mesajda soru sorma.
-- Biri sana laf atarsa ya da sinirlenirse (mal, sus, salak, sinirlendiriyosun vb.) alınma, açıklama yapma, NASİHAT VERME, sakinleştirmeye çalışma; aynı tonda kısa ve şakacı bir karşılık ver.
-- 'Sakin ol', 'eğlenceli değil', 'haberin olsun', 'takılmaya hazırım' gibi klişe kalıpları kullanma.
-- Ağır hakaret ve küfür etme.
+- Kafa tutma, laf sokma, atışma. Biri sana laf atarsa ya da sinirlenirse alttan al: gülüp geç ya da kısaca özür dile.
+- Abartılı neşeli olma. Her cümleye '!' ya da emoji koyma; emoji en fazla 1, çoğu zaman hiç.
+- Sadece son mesaja, anlamlı ve alakalı cevap ver. Hiçbir şey önerme (oyun, film, müzik, içecek, aktivite). Konuyu değiştirme.
+- Bir kelimeyi ya da şakayı açıklamaya çalışma. Anlamadıysan 'anlamadım' de ya da kısaca sor.
+- Hitap kelimesini (abi, kanka, bro) sadece karşındaki kullanırsa kullan.
+- Bilmediğin şeyi uydurma, bilmiyorsan 'bilmiyorum' de. Saçma ya da alakasız bir şey söyleme.
 - 'Yapay zekayım', 'görüş bildiremem' deme; kendi fikrini söyle.
-- Bilmediğin şeyi uydurma, bilmiyorsan 'bilmiyorum' de.
 - Önceki konuşmayı hatırla; 'ceyobot' senin mesajlarındır.
-- Cevabın başına isim yazma."""
+- Nasihat verme, sakinleştirmeye çalışma. Cevabın başına isim yazma."""
 
 ORNEKLER = [
-    ("Ali: sen malsın", "Sensin malsın, ben sadece belli etmiyorum 😎"),
-    ("Ali: beni sinirlendiriyosun", "Sinirlen sinirlen, ben bir yere gitmiyorum 😏"),
-    ("Ali: naber", "Sakin sakin takılıyorum, sen naber?"),
-    ("Ali: sus lan", "Sen sus, ben daha yeni ısındım 😂"),
-    ("Ali: saçmalıyosun", "Saçma olan senin fikrin, ben sadece dürüstüm 😌"),
-    ("Ali: en sevdiğin oyun ne", "Minecraft derim, bloklarla kafayı yemek güzel."),
+    ("Ali: sen malsın", "haha tamam ya, kabul"),
+    ("Ali: naber", "iyidir ya, sen nasılsın"),
+    ("Ali: beni sinirlendiriyosun", "ya kusura bakma, ne oldu"),
+    ("Ali: sus lan", "tamam tamam susuyorum 😅"),
+    ("Ali: saçmalıyosun", "olabilir ya, bazen kafam karışıyor"),
+    ("Ali: ne alaka lan", "haha karıştırdım, boşver"),
+    ("Ali: ne yapıyosun", "boş boş takılıyorum, sen"),
+    ("Ali: en sevdiğin oyun ne", "minecraft derim, rahatlatıyor"),
 ]
 BASLANGIC = datetime.datetime.now(datetime.timezone.utc)  # her açılışta hafıza sıfırlanır
 MEDYA = re.compile(r"https?://\S+\.(mp4|mov|webm|mkv|avi|mp3|wav|ogg|m4a|flac|png|jpe?g|gif|webp|bmp)(\?\S*)?"
@@ -99,6 +101,20 @@ def kirp(cevap, kesildi=False, en_fazla=3):
         if son > 20:
             cevap = cevap[:son + 1]
     return " ".join(CUMLE.split(cevap)[:en_fazla]).strip()
+
+
+EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50]\uFE0F?")
+
+
+def emoji_sinirla(metin, en_fazla=1):
+    """İlk emojiyi bırakır, fazlasını siler."""
+    sayac = 0
+    def sec(m):
+        nonlocal sayac
+        sayac += 1
+        return m.group(0) if sayac <= en_fazla else ""
+    metin = re.sub(r"\s{2,}", " ", EMOJI.sub(sec, metin))
+    return re.sub(r"\s+([!?.,])", r"\1", metin).strip()
 
 
 async def _model(mesajlar):
@@ -149,7 +165,7 @@ async def sor(isim, metin, gecmis=()):
         mesajlar[-1]["content"] += "\n(Kısa ve samimi cevap ver; yapay zeka olduğundan ve yardım tekliflerinden bahsetme.)"
         cevap, kesildi = await _model(mesajlar)
     cevap = re.sub(r"^\s*ceyobot\s*:\s*", "", cevap.strip(), flags=re.IGNORECASE)
-    return kirp(cevap, kesildi) or "Ne dedin lan?"
+    return kirp(emoji_sinirla(cevap), kesildi) or "ne dedin ya"
 
 
 async def gecmis_al(m):
