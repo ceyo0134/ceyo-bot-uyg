@@ -1,5 +1,7 @@
 import asyncio
 import os
+import random
+import re
 import aiohttp
 import discord
 from discord import app_commands
@@ -32,11 +34,23 @@ async def panel(i: discord.Interaction):
 
 kilit = asyncio.Lock()
 
+YAPIMCI_SORUSU = re.compile(
+    r"(kim(in)?\b.*\b(yapt|yapm|üret|geliştir|kodla|yarat|tasarla))|((yapt|üret|geliştir|kodla|yarat)\w*\s+kim)"
+    r"|(sahibin|yapımcın|yaratıcın|geliştiricin|kurucun)", re.IGNORECASE)
+CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün elinden çıktım.",
+            "Tabii ki ceyo0134!", "Arkamdaki isim: ceyo0134.", "ceyo0134 kurdu beni, buradayım.",
+            "Patron belli: ceyo0134.", "Beni hayata geçiren ceyo0134."]
+son_cevap = ""
+
 
 async def sor(metin):
-    veri = {"model": "gemma3:4b", "stream": False, "keep_alive": -1,
+    global son_cevap
+    if YAPIMCI_SORUSU.search(metin):
+        son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
+        return son_cevap
+    veri = {"model": "aya-expanse:8b", "stream": False, "keep_alive": -1,
             "options": {"num_predict": 300},
-            "messages": [{"role": "system", "content": "Sen ceyobot'sun. Kısa, samimi ve Türkçe cevap ver."},
+            "messages": [{"role": "system", "content": "Sen ceyobot'sun. Seni ceyo0134 yaptı. Kısa, samimi ve Türkçe cevap ver."},
                          {"role": "user", "content": metin}]}
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as s:
         async with s.post("http://127.0.0.1:11434/api/chat", json=veri) as r:

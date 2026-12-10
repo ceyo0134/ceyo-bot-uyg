@@ -28,8 +28,8 @@ jobs:
           hata() { echo "::error::$1: $(tail -c 600 /tmp/o.log | tr '\r\n' '  ')"; exit 1; }
           docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama >/tmp/o.log 2>&1 || hata docker
           for n in $(seq 30); do curl -sf http://127.0.0.1:11434 >/dev/null && break; sleep 2; done
-          docker exec ollama ollama pull gemma3:4b >/tmp/o.log 2>&1 || hata indirme
-          curl -sf http://127.0.0.1:11434/api/generate -d '{"model":"gemma3:4b","prompt":"Selam","stream":false,"options":{"num_predict":10}}' >/tmp/o.log 2>&1 || hata model
+          docker exec ollama ollama pull aya-expanse:8b >/tmp/o.log 2>&1 || hata indirme
+          curl -sf http://127.0.0.1:11434/api/generate -d '{"model":"aya-expanse:8b","prompt":"Selam","stream":false,"options":{"num_predict":10}}' >/tmp/o.log 2>&1 || hata model
       - name: Botu calistir
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
