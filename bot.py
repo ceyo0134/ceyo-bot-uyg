@@ -55,6 +55,19 @@ SISTEM = ("Sen ceyobot'sun, bir Discord sunucusunda arkadaşlarla takılan, kafa
           "Sana kanalın son konuşması verilecek; 'ceyobot:' satırları SENİN daha önce söylediklerin. "
           "Konuşmanın devamı olarak cevap ver: kendi söylediğini hatırla, sorulursa ne demek istediğini açıkla, "
           "konuyu değiştirme ve olmayan bir şey uydurma. 1-3 cümle, günlük Türkçe, başına isim yazma.")
+BASLANGIC = datetime.datetime.now(datetime.timezone.utc)  # her açılışta hafıza sıfırlanır
+MEDYA = re.compile(r"https?://\S+\.(mp4|mov|webm|mkv|avi|mp3|wav|ogg|m4a|flac|png|jpe?g|gif|webp|bmp)(\?\S*)?"
+                   r"|https?://(\S+\.)?(tenor\.com|giphy\.com|cdn\.discordapp\.com|media\.discordapp\.net)\S*", re.IGNORECASE)
+
+
+def temizle(metin):
+    """Etiketleri ve video/ses/resim linklerini çıkarır; bota sadece yazı gider."""
+    metin = re.sub(r"<@[!&]?\d+>", "", metin)
+    metin = MEDYA.sub("", metin)
+    metin = re.sub(r"<a?:\w+:\d+>", "", metin)  # özel emojiler
+    return " ".join(metin.split())
+
+
 KACAMAK = re.compile(r"yapay zeka|görüş (beyan|bildir)|fikrim yok|kişisel (görüş|düşünce)", re.IGNORECASE)
 
 
@@ -84,11 +97,11 @@ async def sor(isim, metin, gecmis=()):
 
 async def gecmis_al(m):
     """Kanalın son 10 mesajı (son 6 saat), konuşma dökümü olarak."""
-    sinir = m.created_at - datetime.timedelta(hours=6)
+    sinir = max(m.created_at - datetime.timedelta(hours=6), BASLANGIC)
     liste = []
     try:
         async for x in m.channel.history(limit=25, before=m, after=sinir, oldest_first=False):
-            icerik = re.sub(r"<@[!&]?\d+>", "", x.content).strip().replace("\n", " ")
+            icerik = temizle(x.content)
             if not icerik or icerik.startswith(("✍️", "👀", "⏳")):
                 continue
             if x.author == client.user:
@@ -146,10 +159,13 @@ async def on_message(m):
         return
     if not etiketlendi(m):
         return
-    metin = re.sub(r"<@[!&]?\d+>", "", m.content).strip()
-    if not metin and not m.content and not m.attachments:  # Discord içeriği bota göstermedi
-        return await m.reply(GORUNMUYOR, allowed_mentions=YOK)
-    metin = metin or "Selam"
+    metin = temizle(m.content)
+    if not metin:
+        if m.attachments or m.stickers or MEDYA.search(m.content):
+            return  # sadece video/ses/resim varsa bota gitmez, cevap da yok
+        if not m.content:  # Discord içeriği bota göstermedi
+            return await m.reply(GORUNMUYOR, allowed_mentions=YOK)
+        metin = "Selam"
     if m.author.name == ONCELIKLI:
         if kilit.locked():
             await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
