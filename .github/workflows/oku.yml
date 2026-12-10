@@ -1,0 +1,46 @@
+name: Oku
+run-name: Oku ${{ inputs.istek }}
+on:
+  workflow_dispatch:
+    inputs:
+      kanal: {required: true}
+      tur: {required: true}
+      anahtar: {required: true}
+      istek: {required: true}
+permissions: {}
+jobs:
+  oku:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: pip install -q cryptography
+      - env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, urllib.request
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          i = json.load(open(os.environ["GITHUB_EVENT_PATH"]))["inputs"]
+          assert i["kanal"].isdigit()
+          def api(yol, veri=None):
+              return json.load(urllib.request.urlopen(urllib.request.Request(
+                  "https://discord.com/api/v10" + yol,
+                  data=veri and json.dumps(veri).encode(),
+                  headers={"Authorization": "Bot " + os.environ["DISCORD_TOKEN"],
+                           "Content-Type": "application/json",
+                           "User-Agent": "DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})))
+          hedef = i["kanal"]
+          if i["tur"] == "dm":
+              hedef = api("/users/@me/channels", {"recipient_id": hedef})["id"]
+          liste = [f"{m['author']['username']}: {m['content'][:150] or '(metin yok)'}"
+                   for m in reversed(api(f"/channels/{hedef}/messages?limit=8"))]
+          while len("\n".join(liste).encode()) > 2400:
+              liste.pop(0)
+          anahtar, iv = AESGCM.generate_key(256), os.urandom(12)
+          sifreli = AESGCM(anahtar).encrypt(iv, "\n".join(liste).encode(), None)
+          acik = serialization.load_der_public_key(base64.b64decode(i["anahtar"]))
+          sarili = acik.encrypt(anahtar, padding.OAEP(padding.MGF1(hashes.SHA256()), hashes.SHA256(), None))
+          print("::notice title=veri::" + ".".join(base64.b64encode(x).decode() for x in (sarili, iv, sifreli)))
+          PY
