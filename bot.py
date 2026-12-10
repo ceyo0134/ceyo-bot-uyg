@@ -60,15 +60,21 @@ async def sor(metin):
 
 @client.event
 async def on_message(m):
-    if m.guild and m.author.id == OWNER_ID and client.user in m.mentions:
+    if m.guild and not m.author.bot and client.user in m.mentions:
+        if kilit.locked():
+            return  # meşgulken gelenler alınmaz
         metin = m.content.replace(f"<@{client.user.id}>", "").strip() or "Selam"
-        async with kilit, m.channel.typing():
+        async with kilit:
+            async with m.channel.typing():
+                try:
+                    cevap = await sor(metin)
+                except Exception as e:
+                    print("model hatasi:", type(e).__name__)
+                    cevap = "Model şu an cevap veremedi."
             try:
-                cevap = await sor(metin)
-            except Exception as e:
-                print("model hatasi:", type(e).__name__)
-                cevap = "Model şu an cevap veremedi."
-        await m.reply(cevap[:2000] or "...", allowed_mentions=discord.AllowedMentions.none())
+                await m.reply(cevap[:2000] or "...", allowed_mentions=discord.AllowedMentions.none())
+            finally:
+                await asyncio.sleep(10)
         return
     if m.guild or m.author.bot or m.author.id == OWNER_ID:
         return
