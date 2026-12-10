@@ -36,7 +36,11 @@ jobs:
               hedef = api("/oauth2/applications/@me")["owner"]["id"]
           if i["tur"] in ("dm", "gelenler"):
               hedef = api("/users/@me/channels", {"recipient_id": hedef})["id"]
-          if i["tur"] == "gelenler":
+          if i["tur"] == "kanallar":
+              liste = [f"{c['id']} {g['name']} # {c['name']}"
+                       for g in api("/users/@me/guilds")
+                       for c in api(f"/guilds/{g['id']}/channels") if c["type"] in (0, 5)]
+          elif i["tur"] == "gelenler":
               kisi = {}
               for m in api(f"/channels/{hedef}/messages?limit=100"):
                   p = m["content"].split("\n")[0].split(" ")

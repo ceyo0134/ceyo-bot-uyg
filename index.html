@@ -23,6 +23,9 @@ button{cursor:pointer;font-weight:600}
 <h3>Bota yazanlar</h3>
 <button id="gelenler">🔄 Listeyi getir</button>
 <div id="yazanlar"></div>
+<h3>Kanallar</h3>
+<button id="kanallar">🔄 Kanalları getir</button>
+<div id="kanalListe"></div>
 <h3>Mesaj gönder</h3>
 <select id="tur"><option value="kanal">Kanala</option><option value="dm">Özelden (DM)</option></select>
 <select id="kisiler"></select>
@@ -140,6 +143,16 @@ bagla('gelenler',async()=>{
     return b;
   }));
   return satir.length?'Bir isme bas, sohbet altta açılır':'Henüz kimse yazmamış';
+});
+bagla('kanallar',async()=>{
+  const satir=(await getir('0','kanallar')).split('\n').filter(Boolean);
+  $('kanalListe').replaceChildren(...satir.map(s=>{
+    const i=s.indexOf(' '), b=document.createElement('button');
+    b.textContent=s.slice(i+1);
+    b.onclick=()=>{$('kanal').value=s.slice(0,i);$('tur').value='kanal';$('oku').click()};
+    return b;
+  }));
+  return satir.length?'Bir kanala bas, sonra mesajını yaz':'Bot hiçbir sunucuda değil';
 });
 $('cik').onclick=()=>{sessionStorage.removeItem('t');location.reload()};
 setInterval(()=>{if(!$('panel').hidden)yenile().catch(()=>{})},15000);
