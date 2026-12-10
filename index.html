@@ -28,7 +28,7 @@ button{cursor:pointer;font-weight:600}
 </div>
 <p id="bilgi"></p>
 <script>
-const $=id=>document.getElementById(id), R='/repos/ceyo0134/ceyobot';
+const $=id=>document.getElementById(id), R='/repos/ceyo0134/ceyo-bot-uyg';
 let T=sessionStorage.getItem('t'), dal='main';
 async function api(yol,body,method){
   const r=await fetch('https://api.github.com'+yol,{method:method||(body?'POST':'GET'),cache:'no-store',
