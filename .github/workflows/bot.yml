@@ -37,4 +37,8 @@ jobs:
           DK: ${{ inputs.dakika }}
         run: |
           [[ "$DK" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$DK" -le 240 ] || exit 1
-          timeout "${DK}m" python bot.py || [ $? -eq 124 ]
+          son=$((SECONDS + DK * 60))
+          while [ $SECONDS -lt $son ]; do
+            timeout $((son - SECONDS)) python bot.py || true
+            if [ $((son - SECONDS)) -gt 10 ]; then sleep 10; else break; fi
+          done
