@@ -86,8 +86,50 @@ def temizle(metin):
     return " ".join(metin.split())
 
 
-KACAMAK = re.compile(r"yapay zeka|görüş (beyan|bildir)|fikrim yok|kişisel (görüş|düşünce)|yardımcı ol(abilirim|ayım)"
-                     r"|başka bir (şey|konu)|sakinleş\w*|sakin ol\b|eğlenceli değil|haberin olsun|takılmaya hazır|takılmak için hazır", re.IGNORECASE)
+AI_LAFI = re.compile(r"yapay zeka|görüş (beyan|bildir)|fikrim yok|kişisel (görüş|düşünce)", re.IGNORECASE)
+BOT_SORUSU = re.compile(r"\b(bot|robot|yapay zeka|insan mı|gerçek mi)", re.IGNORECASE)
+YASAK = re.compile(r"yardımcı ol|başka bir (şey|konu)|sakinleş|sakin ol\b|eğlenceli değil|haberin olsun"
+                   r"|takılmaya hazır|takılmak için hazır|öner(im|iyorum|ebilirim)|oynayalım|izleyelim|dinleyelim"
+                   r"|\bbira\b|içki|alkol|şaka mı|espri yapıyor", re.IGNORECASE)
+KAFA_TUTMA = re.compile(r"\bsen(sin)?\s+(de\s+)?(mal|salak|aptal|gerizekalı)|\b(mal|salak|aptal|gerizekalı|dangalak)sın\b|kafa tut",
+                        re.IGNORECASE)
+YABANCI = re.compile("[\u0400-\u04FF\u0600-\u06FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]")
+IPUCLARI = {
+    "yasak": "Nasihat, öneri, yardım teklifi ya da asistan lafı yok; sade bir arkadaş gibi cevap ver.",
+    "kafa": "Kafa tutma, laf sokma; alttan al.",
+    "yabanci": "Sadece Türkçe yaz.",
+    "uzun": "Tek kısa cümle yaz.",
+    "unlem": "Ünlem kullanma, sakin yaz.",
+    "tekrar": "Öncekinden farklı bir şey söyle.",
+    "bos": "Kısa bir cevap yaz.",
+}
+YUMUSAK = {"uzun", "unlem"}  # son denemede de böyleyse düzeltip gönder
+YEDEK = ["hmm ne diyim ya", "haha tamam", "valla bilemedim", "bilmiyorum ya", "off ya karıştı kafam"]
+
+
+def _sade(t):
+    return re.sub(r"\W+", " ", t.lower()).strip()
+
+
+def kotu_mu(cevap, metin="", onceki=()):
+    """Cevap gönderilmeye uygun değilse sebebini döndürür, uygunsa None."""
+    c = cevap.strip()
+    if len(c) < 2:
+        return "bos"
+    if YABANCI.search(c):
+        return "yabanci"
+    if YASAK.search(c) or (AI_LAFI.search(c) and not BOT_SORUSU.search(metin)):
+        return "yasak"
+    if KAFA_TUTMA.search(c):
+        return "kafa"
+    if len(c) > 240:
+        return "uzun"
+    if c.count("!") > 1:
+        return "unlem"
+    sade = _sade(c)
+    if sade and (sade == _sade(metin) or any(sade == _sade(o) for o in onceki)):
+        return "tekrar"
+    return None
 
 
 CUMLE = re.compile(r"(?<=[.!?…])\s+")
@@ -117,9 +159,9 @@ def emoji_sinirla(metin, en_fazla=1):
     return re.sub(r"\s+([!?.,])", r"\1", metin).strip()
 
 
-async def _model(mesajlar):
+async def _model(mesajlar, sicaklik=0.7):
     veri = {"model": MODEL, "stream": False, "keep_alive": -1,
-            "options": {"num_predict": 120, "temperature": 0.7, "top_p": 0.9,
+            "options": {"num_predict": 120, "temperature": sicaklik, "top_p": 0.9,
                         "repeat_penalty": 1.15, "num_ctx": 4096},
             "messages": mesajlar}
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as s:
@@ -160,12 +202,23 @@ async def sor(isim, metin, gecmis=()):
         son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
         return son_cevap
     mesajlar = mesaj_kur(isim, metin, gecmis)
-    cevap, kesildi = await _model(mesajlar)
-    if KACAMAK.search(cevap):  # kaçamak/asistan cevabı verdiyse bir kez daha, kesin talimatla
-        mesajlar[-1]["content"] += "\n(Kısa ve samimi cevap ver; yapay zeka olduğundan ve yardım tekliflerinden bahsetme.)"
-        cevap, kesildi = await _model(mesajlar)
-    cevap = re.sub(r"^\s*ceyobot\s*:\s*", "", cevap.strip(), flags=re.IGNORECASE)
-    return kirp(emoji_sinirla(cevap), kesildi) or "ne dedin ya"
+    temel = mesajlar[-1]["content"]
+    onceki = [g[len("ceyobot: "):] for g in gecmis if g.startswith("ceyobot: ")][-3:]
+    ipuclari, cevap, sebep = [], "", None
+    for deneme in range(3):
+        ham, kesildi = await _model(mesajlar, 0.7 + 0.1 * deneme)
+        ham = re.sub(r"^\s*ceyobot\s*:\s*", "", ham.strip(), flags=re.IGNORECASE)
+        cevap = kirp(emoji_sinirla(ham), kesildi)
+        sebep = kotu_mu(cevap, metin, onceki)
+        if not sebep:
+            return cevap
+        print("filtre:", sebep, "->", cevap[:80])
+        if IPUCLARI[sebep] not in ipuclari:
+            ipuclari.append(IPUCLARI[sebep])
+        mesajlar[-1]["content"] = temel + "\n(" + " ".join(ipuclari) + ")"
+    if sebep in YUMUSAK:
+        return kirp(emoji_sinirla(cevap).replace("!", "."), False, 1)
+    return random.choice(YEDEK)
 
 
 async def gecmis_al(m):
@@ -178,7 +231,7 @@ async def gecmis_al(m):
             if not icerik or icerik.startswith(("✍️", "👀", "⏳")):
                 continue
             if x.author == client.user:
-                if KACAMAK.search(icerik):
+                if kotu_mu(icerik):
                     continue
                 liste.append(f"ceyobot: {icerik[:300]}")
             elif not x.author.bot:
