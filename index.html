@@ -17,7 +17,8 @@ button{cursor:pointer;font-weight:600}
 </div>
 <div id="panel" hidden>
 <p id="durum">…</p>
-<select id="sure"><option value="15">15 dakika</option><option value="30">30 dakika</option><option value="60" selected>1 saat</option><option value="120">2 saat</option><option value="180">3 saat</option><option value="240">4 saat (maks)</option></select>
+<select id="sure"><option value="15">15 dakika</option><option value="30">30 dakika</option><option value="60" selected>1 saat</option><option value="120">2 saat</option><option value="180">3 saat</option><option value="240">4 saat</option><option value="300">5 saat</option><option value="330">5,5 saat (maks)</option></select>
+<label><input id="saatlik" type="checkbox" style="width:auto"> Her saat yeniden başlat</label>
 <button id="ac">▶ Aç / yeniden başlat</button>
 <button id="kapat">■ Kapat</button>
 <h3>Bota yazanlar</h3>
@@ -78,7 +79,7 @@ function bagla(id,is){
 }
 const calistir=(w,inputs)=>api(R+'/actions/workflows/'+w+'/dispatches',{ref:dal,inputs});
 bagla('gir',async()=>{T=$('token').value.trim();await giris()});
-bagla('ac',async()=>{await calistir('bot.yml',{dakika:$('sure').value});return 'Başlatılıyor, 30 sn kadar sürebilir'});
+bagla('ac',async()=>{await calistir('bot.yml',{dakika:$('sure').value,saatlik:$('saatlik').checked?'evet':'hayir'});return 'Başlatılıyor, 30 sn kadar sürebilir'});
 bagla('kapat',async()=>{
   const l=await aktif();
   for(const x of l) await api(R+'/actions/runs/'+x.id+'/cancel',null,'POST');

@@ -4,9 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       dakika:
-        description: Kac dakika acik kalsin (1-240)
+        description: Kac dakika acik kalsin (1-330)
         required: true
         default: "60"
+      saatlik:
+        required: false
+        default: "hayir"
 permissions:
   contents: read
 concurrency:
@@ -15,7 +18,7 @@ concurrency:
 jobs:
   bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 260
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -35,10 +38,13 @@ jobs:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
           OWNER_ID: ${{ secrets.OWNER_ID }}
           DK: ${{ inputs.dakika }}
+          SAATLIK: ${{ inputs.saatlik }}
         run: |
-          [[ "$DK" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$DK" -le 240 ] || exit 1
+          [[ "$DK" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$DK" -le 330 ] || exit 1
           son=$((SECONDS + DK * 60))
           while [ $SECONDS -lt $son ]; do
-            timeout $((son - SECONDS)) python bot.py || true
+            parca=$((son - SECONDS))
+            if [ "$SAATLIK" = evet ] && [ $parca -gt 3600 ]; then parca=3600; fi
+            timeout $parca python bot.py || true
             if [ $((son - SECONDS)) -gt 10 ]; then sleep 10; else break; fi
           done
