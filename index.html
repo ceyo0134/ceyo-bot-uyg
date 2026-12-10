@@ -9,6 +9,7 @@ body{font:16px system-ui,sans-serif;max-width:420px;margin:auto;padding:16px}
 input,select,textarea,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:10px;border:1px solid #8886}
 button{cursor:pointer;font-weight:600}
 #durum,#bilgi{text-align:center}
+#kaydetHepsi.degisti{background:#2a7;color:#fff;border-color:#2a7}
 </style></head><body>
 <h2>ceyobot paneli</h2>
 <div id="giris">
@@ -38,6 +39,7 @@ button{cursor:pointer;font-weight:600}
 <button id="gonder">Gönder</button>
 <button id="oku">📥 Son mesajları getir</button>
 <pre id="gelen" style="white-space:pre-wrap"></pre>
+<button id="kaydetHepsi">💾 Değişiklikleri kaydet</button>
 <button id="cik">Çıkış</button>
 </div>
 <p id="bilgi"></p>
@@ -88,7 +90,7 @@ bagla('kapat',async()=>{
 bagla('gonder',async()=>{
   const kanal=$('kanal').value.trim(), mesaj=$('mesaj').value.trim();
   if(!/^\d+$/.test(kanal)||!mesaj) return 'ID ve mesaj yaz';
-  await calistir('mesaj.yml',{kanal,mesaj,tur:$('tur').value});$('mesaj').value='';
+  await calistir('mesaj.yml',{kanal,mesaj,tur:$('tur').value});$('mesaj').value='';isaretle(true);
   return 'Gönderim sıraya alındı';
 });
 let liste=[];
@@ -155,6 +157,24 @@ bagla('kanallar',async()=>{
   }));
   return satir.length?'Bir kanala bas, sonra mesajını yaz':'Bot hiçbir sunucuda değil';
 });
+const ALANLAR=['sure','saatlik','tur','kanal','ad','mesaj'];
+let degisti=false;
+function isaretle(d){degisti=d;$('kaydetHepsi').classList.toggle('degisti',d);
+  $('kaydetHepsi').textContent=d?'💾 Değişiklikleri kaydet (kaydedilmedi)':'💾 Değişiklikleri kaydet';}
+function ayarYukle(){
+  let a={};try{a=JSON.parse(localStorage.getItem('ayarlar'))||{}}catch(e){}
+  for(const id of ALANLAR) if(id in a){ if($(id).type==='checkbox')$(id).checked=a[id]; else $(id).value=a[id]; }
+}
+for(const id of ALANLAR){$(id).addEventListener('input',()=>isaretle(true));$(id).addEventListener('change',()=>isaretle(true));}
+$('kisiler').addEventListener('change',()=>isaretle(true));
+bagla('kaydetHepsi',async()=>{
+  const a={};for(const id of ALANLAR) a[id]=$(id).type==='checkbox'?$(id).checked:$(id).value;
+  try{localStorage.setItem('ayarlar',JSON.stringify(a));localStorage.setItem('kisiler',JSON.stringify(liste))}
+  catch(e){return 'Kaydedilemedi (tarayıcı izin vermiyor)'}
+  isaretle(false);return 'Değişiklikler kaydedildi ✔';
+});
+addEventListener('beforeunload',e=>{if(degisti){e.preventDefault();e.returnValue=''}});
+ayarYukle();
 $('cik').onclick=()=>{sessionStorage.removeItem('t');location.reload()};
 setInterval(()=>{if(!$('panel').hidden)yenile().catch(()=>{})},15000);
 if(T) giris().catch(e=>$('bilgi').textContent=e.message);
