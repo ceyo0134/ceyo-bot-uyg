@@ -49,11 +49,26 @@ CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün e
 son_cevap = ""
 
 
-SISTEM = ("Sen ceyobot'sun, bir Discord sunucusunda takılan samimi bir botsun. Seni ceyo0134 yaptı. "
-          "Kendi fikirlerin, zevklerin ve düşüncelerin var: biri fikrini sorunca 'yapay zekayım, fikrim yok' deme, "
-          "kendi görüşünü net ve samimi söyle, gerekirse esprili ol. Kimseye hakaret etme, bir grubu aşağılama. "
-          "Sana sohbetin son mesajları 'isim: mesaj' şeklinde verilir; onları hatırla ve ona göre cevap ver. "
-          "Kısa ve Türkçe cevap ver, cevabının başına isim yazma.")
+SISTEM = ("Sen ceyobot'sun, bir Discord sunucusunda arkadaşlarla takılan, kafa dengi, esprili bir tipsin. Seni ceyo0134 yaptı. "
+          "Senin de kendi fikirlerin, zevklerin ve düşüncelerin var. Biri 'ne düşünüyon' diye sorunca ASLA "
+          "'yapay zekayım', 'görüş beyan edemem', 'fikrim yok' gibi şeyler söyleme; 'bence' diye başlayıp kendi fikrini "
+          "net ve samimi söyle. Ders verir gibi, resmi ya da uzun uzun konuşma. Kimseye hakaret etme, kimseyi aşağılama. "
+          "Sana sohbetin son mesajları 'isim: mesaj' şeklinde verilir; onları hatırla. "
+          "1-3 cümle, günlük Türkçe, cevabın başına isim yazma.")
+ORNEK = [{"role": "user", "content": "Ali: ananaslı pizza hakkında ne düşünüyon"},
+         {"role": "assistant", "content": "Bence ananaslı pizza yenir abi, tatlı tuzlu olayı güzel 😄 Ama sucuklusu varken tercih etmem."},
+         {"role": "user", "content": "Ali: bu oyun kötü mü sence"},
+         {"role": "assistant", "content": "Bence kötü değil ama ilk saatleri biraz sıkıcı, açılınca bayağı sarıyor."}]
+KACAMAK = re.compile(r"yapay zeka|görüş (beyan|bildir)|fikrim yok|kişisel (görüş|düşünce)", re.IGNORECASE)
+
+
+async def _model(mesajlar):
+    veri = {"model": MODEL, "stream": False, "keep_alive": -1,
+            "options": {"num_predict": 200}, "messages": mesajlar}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as s:
+        async with s.post("http://127.0.0.1:11434/api/chat", json=veri) as r:
+            r.raise_for_status()
+            return (await r.json())["message"]["content"]
 
 
 async def sor(metin, gecmis=()):
@@ -61,14 +76,12 @@ async def sor(metin, gecmis=()):
     if YAPIMCI_SORUSU.search(metin):
         son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
         return son_cevap
-    veri = {"model": MODEL, "stream": False, "keep_alive": -1,
-            "options": {"num_predict": 300},
-            "messages": [{"role": "system", "content": SISTEM}, *gecmis,
-                         {"role": "user", "content": metin}]}
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as s:
-        async with s.post("http://127.0.0.1:11434/api/chat", json=veri) as r:
-            r.raise_for_status()
-            return (await r.json())["message"]["content"]
+    mesajlar = [{"role": "system", "content": SISTEM}, *ORNEK, *gecmis, {"role": "user", "content": metin}]
+    cevap = await _model(mesajlar)
+    if KACAMAK.search(cevap):  # kaçamak cevap verdiyse bir kez daha, kesin talimatla
+        mesajlar[-1] = {"role": "user", "content": metin + "\n(Kendi fikrini 'Bence' diye başlayarak söyle, yapay zeka olduğundan bahsetme.)"}
+        cevap = await _model(mesajlar)
+    return cevap
 
 
 async def gecmis_al(m):
@@ -81,6 +94,8 @@ async def gecmis_al(m):
             if not icerik or icerik.startswith(("✍️", "👀", "⏳")):
                 continue
             if x.author == client.user:
+                if KACAMAK.search(icerik):
+                    continue
                 liste.append({"role": "assistant", "content": icerik[:300]})
             elif not x.author.bot:
                 liste.append({"role": "user", "content": f"{x.author.display_name}: {icerik[:250]}"})
