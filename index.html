@@ -20,6 +20,9 @@ button{cursor:pointer;font-weight:600}
 <select id="sure"><option value="15">15 dakika</option><option value="30">30 dakika</option><option value="60" selected>1 saat</option><option value="120">2 saat</option><option value="180">3 saat</option><option value="240">4 saat (maks)</option></select>
 <button id="ac">▶ Aç / yeniden başlat</button>
 <button id="kapat">■ Kapat</button>
+<h3>Bota yazanlar</h3>
+<button id="gelenler">🔄 Listeyi getir</button>
+<div id="yazanlar"></div>
 <h3>Mesaj gönder</h3>
 <select id="tur"><option value="kanal">Kanala</option><option value="dm">Özelden (DM)</option></select>
 <select id="kisiler"></select>
@@ -103,27 +106,40 @@ bagla('sil',async()=>{
 });
 ciz();
 const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))), coz=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
-bagla('oku',async()=>{
-  const kanal=$('kanal').value.trim();
-  if(!/^\d+$/.test(kanal)) return 'ID yaz';
-  $('gelen').textContent='';
+async function getir(kanal,tur){
   const k=await crypto.subtle.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},false,['encrypt','decrypt']);
   const istek=crypto.randomUUID();
-  await calistir('oku.yml',{kanal,tur:$('tur').value,istek,anahtar:b64(await crypto.subtle.exportKey('spki',k.publicKey))});
+  await calistir('oku.yml',{kanal,tur,istek,anahtar:b64(await crypto.subtle.exportKey('spki',k.publicKey))});
   for(let n=0;n<30;n++){
     await new Promise(r=>setTimeout(r,4000));
     const run=(await api(R+'/actions/workflows/oku.yml/runs?per_page=10')).workflow_runs.find(x=>x.display_title==='Oku '+istek);
     if(!run||run.status!=='completed') continue;
-    if(run.conclusion!=='success') return 'Okunamadı (bot o kanalı göremiyor olabilir)';
+    if(run.conclusion!=='success') throw new Error ('Okunamadı (bot o kanalı göremiyor olabilir)');
     const job=(await api(R+'/actions/runs/'+run.id+'/jobs')).jobs[0];
     const not=(await api(job.check_run_url.replace('https://api.github.com','')+'/annotations')).find(a=>a.title==='veri');
     const [a,iv,v]=not.message.split('.').map(coz);
     const ham=await crypto.subtle.decrypt({name:'RSA-OAEP'},k.privateKey,a);
     const aes=await crypto.subtle.importKey('raw',ham,'AES-GCM',false,['decrypt']);
-    $('gelen').textContent=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},aes,v))||'Mesaj yok';
-    return '';
+    return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},aes,v));
   }
-  return 'Zaman aşımı';
+  throw new Error('Zaman aşımı');
+}
+async function sohbet(){
+  const kanal=$('kanal').value.trim();
+  if(!/^\d+$/.test(kanal)) return 'ID yaz';
+  $('gelen').textContent='';
+  $('gelen').textContent=await getir(kanal,$('tur').value)||'Mesaj yok';
+}
+bagla('oku',sohbet);
+bagla('gelenler',async()=>{
+  const satir=(await getir('0','gelenler')).split('\n').filter(Boolean);
+  $('yazanlar').replaceChildren(...satir.map(s=>{
+    const [id,ad]=s.split(' '), b=document.createElement('button');
+    b.textContent='👤 '+ad;
+    b.onclick=()=>{$('kanal').value=id;$('tur').value='dm';$('oku').click()};
+    return b;
+  }));
+  return satir.length?'Bir isme bas, sohbet altta açılır':'Henüz kimse yazmamış';
 });
 $('cik').onclick=()=>{sessionStorage.removeItem('t');location.reload()};
 setInterval(()=>{if(!$('panel').hidden)yenile().catch(()=>{})},15000);

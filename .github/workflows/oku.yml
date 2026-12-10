@@ -32,10 +32,20 @@ jobs:
                            "Content-Type": "application/json",
                            "User-Agent": "DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})))
           hedef = i["kanal"]
-          if i["tur"] == "dm":
+          if i["tur"] == "gelenler":
+              hedef = api("/oauth2/applications/@me")["owner"]["id"]
+          if i["tur"] in ("dm", "gelenler"):
               hedef = api("/users/@me/channels", {"recipient_id": hedef})["id"]
-          liste = [f"{m['author']['username']}: {m['content'][:150] or '(metin yok)'}"
-                   for m in reversed(api(f"/channels/{hedef}/messages?limit=8"))]
+          if i["tur"] == "gelenler":
+              kisi = {}
+              for m in api(f"/channels/{hedef}/messages?limit=100"):
+                  p = m["content"].split("\n")[0].split(" ")
+                  if m["author"].get("bot") and len(p) == 3 and p[0] == "📩":
+                      kisi.setdefault(p[1], p[2])
+              liste = [f"{k} {v}" for k, v in reversed(list(kisi.items()))]
+          else:
+              liste = [f"{m['author']['username']}: {m['content'][:150] or '(metin yok)'}"
+                       for m in reversed(api(f"/channels/{hedef}/messages?limit=8"))]
           while len("\n".join(liste).encode()) > 2400:
               liste.pop(0)
           anahtar, iv = AESGCM.generate_key(256), os.urandom(12)

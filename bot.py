@@ -29,6 +29,15 @@ async def panel(i: discord.Interaction):
 
 
 @client.event
+async def on_message(m):
+    if m.guild or m.author.bot or m.author.id == OWNER_ID:
+        return
+    owner = await client.fetch_user(OWNER_ID)
+    await owner.send(f"📩 {m.author.id} {m.author.name}\n{m.content[:1800]}",
+                     allowed_mentions=discord.AllowedMentions.none())
+
+
+@client.event
 async def setup_hook():
     global OWNER_ID
     if not OWNER_ID:
