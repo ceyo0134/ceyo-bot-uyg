@@ -76,22 +76,32 @@ async def cevapla(m, metin):
     await durum.edit(content=cevap[:2000] or "...", allowed_mentions=YOK)
 
 
+def etiketlendi(m):
+    if client.user in m.mentions:
+        return True
+    # çoğu kişi otomatik tamamlamada botun rolünü seçiyor (@ceyobot rolü)
+    for r in m.role_mentions:
+        if r.tags and r.tags.bot_id == client.user.id:
+            return True
+    # botun mesajına yanıt verilmişse
+    ref = m.reference.resolved if m.reference else None
+    return isinstance(ref, discord.Message) and ref.author == client.user
+
+
 @client.event
 async def on_message(m):
     if m.author.bot:
         return
-    dm = m.guild is None
-    if not dm and client.user not in m.mentions:
-        return
-    if dm and m.author.id != OWNER_ID:  # gelen DM'ler yine sana iletilir (panel listesi için)
-        try:
+    if m.guild is None:  # özelden cevap yok, sadece sana iletilir
+        if m.author.id != OWNER_ID:
             owner = await client.fetch_user(OWNER_ID)
             await owner.send(f"📩 {m.author.id} {m.author.name}\n{m.content[:1800]}", allowed_mentions=YOK)
-        except Exception as e:
-            print("iletme hatasi:", type(e).__name__)
-    metin = m.content.replace(f"<@{client.user.id}>", "").strip() or "Selam"
+        return
+    if not etiketlendi(m):
+        return
+    metin = re.sub(r"<@[!&]?\d+>", "", m.content).strip() or "Selam"
     if m.author.name == ONCELIKLI:
-        async with kilit:  # reddedilmez, sıradaki ilk o; 2 sn bekleme yok
+        async with kilit:  # reddedilmez, sıradaki ilk o
             await cevapla(m, metin)
         return
     if kilit.locked():
