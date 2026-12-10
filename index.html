@@ -21,7 +21,12 @@ button{cursor:pointer;font-weight:600}
 <button id="ac">▶ Aç / yeniden başlat</button>
 <button id="kapat">■ Kapat</button>
 <h3>Mesaj gönder</h3>
-<input id="kanal" inputmode="numeric" placeholder="Kanal ID">
+<select id="tur"><option value="kanal">Kanala</option><option value="dm">Özelden (DM)</option></select>
+<select id="kisiler"></select>
+<input id="kanal" inputmode="numeric" placeholder="Kanal ID veya Kullanıcı ID">
+<input id="ad" placeholder="Listeye kaydetmek için isim">
+<button id="kaydet">Listeye kaydet</button>
+<button id="sil">Seçileni listeden sil</button>
 <textarea id="mesaj" rows="3" maxlength="2000" placeholder="Mesaj"></textarea>
 <button id="gonder">Gönder</button>
 <button id="cik">Çıkış</button>
@@ -73,10 +78,28 @@ bagla('kapat',async()=>{
 });
 bagla('gonder',async()=>{
   const kanal=$('kanal').value.trim(), mesaj=$('mesaj').value.trim();
-  if(!/^\d+$/.test(kanal)||!mesaj) return 'Kanal ID ve mesaj yaz';
-  await calistir('mesaj.yml',{kanal,mesaj});$('mesaj').value='';
+  if(!/^\d+$/.test(kanal)||!mesaj) return 'ID ve mesaj yaz';
+  await calistir('mesaj.yml',{kanal,mesaj,tur:$('tur').value});$('mesaj').value='';
   return 'Gönderim sıraya alındı';
 });
+let liste=[];
+try{liste=JSON.parse(localStorage.getItem('kisiler'))||[]}catch(e){}
+function ciz(){
+  $('kisiler').replaceChildren(new Option('Kayıtlı kişi / kanal seç',''),
+    ...liste.map((k,n)=>new Option((k.tur==='dm'?'👤 ':'# ')+k.ad,n)));
+}
+function sakla(){try{localStorage.setItem('kisiler',JSON.stringify(liste))}catch(e){}ciz()}
+$('kisiler').onchange=()=>{const k=liste[$('kisiler').value];if(k){$('kanal').value=k.id;$('tur').value=k.tur}};
+bagla('kaydet',async()=>{
+  const id=$('kanal').value.trim(), ad=$('ad').value.trim();
+  if(!/^\d+$/.test(id)||!ad) return 'ID ve isim yaz';
+  liste.push({id,ad,tur:$('tur').value});sakla();$('ad').value='';return 'Kaydedildi';
+});
+bagla('sil',async()=>{
+  const n=$('kisiler').value; if(n==='') return 'Önce listeden seç';
+  liste.splice(+n,1);sakla();return 'Silindi';
+});
+ciz();
 $('cik').onclick=()=>{sessionStorage.removeItem('t');location.reload()};
 setInterval(()=>{if(!$('panel').hidden)yenile().catch(()=>{})},15000);
 if(T) giris().catch(e=>$('bilgi').textContent=e.message);

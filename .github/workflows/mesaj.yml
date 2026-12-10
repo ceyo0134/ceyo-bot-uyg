@@ -6,6 +6,9 @@ on:
         required: true
       mesaj:
         required: true
+      tur:
+        required: false
+        default: kanal
 permissions: {}
 jobs:
   gonder:
@@ -21,10 +24,14 @@ jobs:
           # girdiler dosyadan okunur, loga yazilmaz
           i = json.load(open(os.environ["GITHUB_EVENT_PATH"]))["inputs"]
           assert i["kanal"].isdigit()
-          urllib.request.urlopen(urllib.request.Request(
-              f"https://discord.com/api/v10/channels/{i['kanal']}/messages",
-              data=json.dumps({"content": i["mesaj"][:2000]}).encode(),
-              headers={"Authorization": "Bot " + os.environ["DISCORD_TOKEN"],
+          def post(yol, veri):
+              return json.load(urllib.request.urlopen(urllib.request.Request(
+                  "https://discord.com/api/v10" + yol, data=json.dumps(veri).encode(),
+                  headers={"Authorization": "Bot " + os.environ["DISCORD_TOKEN"],
                        "Content-Type": "application/json",
-                       "User-Agent": "DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"}))
+                       "User-Agent": "DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})))
+          hedef = i["kanal"]
+          if i.get("tur") == "dm":
+              hedef = post("/users/@me/channels", {"recipient_id": hedef})["id"]
+          post(f"/channels/{hedef}/messages", {"content": i["mesaj"][:2000]})
           PY
