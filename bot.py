@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import os
 import random
 import re
@@ -48,19 +49,46 @@ CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün e
 son_cevap = ""
 
 
-async def sor(metin):
+SISTEM = ("Sen ceyobot'sun, bir Discord sunucusunda takılan samimi bir botsun. Seni ceyo0134 yaptı. "
+          "Kendi fikirlerin, zevklerin ve düşüncelerin var: biri fikrini sorunca 'yapay zekayım, fikrim yok' deme, "
+          "kendi görüşünü net ve samimi söyle, gerekirse esprili ol. Kimseye hakaret etme, bir grubu aşağılama. "
+          "Sana sohbetin son mesajları 'isim: mesaj' şeklinde verilir; onları hatırla ve ona göre cevap ver. "
+          "Kısa ve Türkçe cevap ver, cevabının başına isim yazma.")
+
+
+async def sor(metin, gecmis=()):
     global son_cevap
     if YAPIMCI_SORUSU.search(metin):
         son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
         return son_cevap
     veri = {"model": MODEL, "stream": False, "keep_alive": -1,
             "options": {"num_predict": 300},
-            "messages": [{"role": "system", "content": "Sen ceyobot'sun. Seni ceyo0134 yaptı. Kısa, samimi ve Türkçe cevap ver."},
+            "messages": [{"role": "system", "content": SISTEM}, *gecmis,
                          {"role": "user", "content": metin}]}
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as s:
         async with s.post("http://127.0.0.1:11434/api/chat", json=veri) as r:
             r.raise_for_status()
             return (await r.json())["message"]["content"]
+
+
+async def gecmis_al(m):
+    """Kanalın son mesajları (son 30 dk, en fazla 6), botun hafızası olarak."""
+    sinir = m.created_at - datetime.timedelta(minutes=30)
+    liste = []
+    try:
+        async for x in m.channel.history(limit=15, before=m, after=sinir, oldest_first=False):
+            icerik = re.sub(r"<@[!&]?\d+>", "", x.content).strip()
+            if not icerik or icerik.startswith(("✍️", "👀", "⏳")):
+                continue
+            if x.author == client.user:
+                liste.append({"role": "assistant", "content": icerik[:300]})
+            elif not x.author.bot:
+                liste.append({"role": "user", "content": f"{x.author.display_name}: {icerik[:250]}"})
+            if len(liste) >= 6:
+                break
+    except Exception as e:
+        print("gecmis hatasi:", type(e).__name__)
+    return liste[::-1]
 
 
 BEKLE = "✍️ **Şu an yazıyor...**\nMesajınız yazdığınız uzunluğa göre cevap süresi uzayacak."
@@ -71,10 +99,11 @@ YOK = discord.AllowedMentions.none()
 
 
 async def cevapla(m, metin):
+    gecmis = await gecmis_al(m)
     durum = await m.reply(BEKLE, allowed_mentions=YOK)
     async with m.channel.typing():
         try:
-            cevap = await sor(metin)
+            cevap = await sor(f"{m.author.display_name}: {metin}", gecmis)
         except Exception as e:
             print("model hatasi:", type(e).__name__)
             cevap = "Model şu an cevap veremedi."
