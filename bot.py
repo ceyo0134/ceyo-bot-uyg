@@ -61,7 +61,7 @@ async def sor(metin):
 
 
 BEKLE = "✍️ **Şu an yazıyor...**\nMesajınız yazdığınız uzunluğa göre cevap süresi uzayacak."
-MESGUL = "⏳ Şu an başka birine yazıyor, cevabı bitince tekrar etiketle."
+MESGUL = "✍️ **Şu an yazıyor, bekle...** Cevabı bitince tekrar etiketle."
 YOK = discord.AllowedMentions.none()
 
 
@@ -81,7 +81,8 @@ async def on_message(m):
     if m.guild and not m.author.bot and client.user in m.mentions:
         metin = m.content.replace(f"<@{client.user.id}>", "").strip() or "Selam"
         if m.author.name == ONCELIKLI:
-            await cevapla(m, metin)  # beklemeden, biter bitmez
+            async with kilit:  # reddedilmez, sıradaki ilk o; 2 sn bekleme yok
+                await cevapla(m, metin)
             return
         if kilit.locked():
             await m.reply(MESGUL, allowed_mentions=YOK, delete_after=8)
