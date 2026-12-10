@@ -33,6 +33,8 @@ async def panel(i: discord.Interaction):
 
 
 kilit = asyncio.Lock()
+MODEL = "gemma3:4b"
+ONCELIKLI = "ceyo0134_yt"  # bu kullanici sira beklemez
 
 YAPIMCI_SORUSU = re.compile(
     r"(kim(in)?\b.*\b(yapt|yapm|üret|geliştir|kodla|yarat|tasarla))|((yapt|üret|geliştir|kodla|yarat)\w*\s+kim)"
@@ -48,7 +50,7 @@ async def sor(metin):
     if YAPIMCI_SORUSU.search(metin):
         son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
         return son_cevap
-    veri = {"model": "aya-expanse:8b", "stream": False, "keep_alive": -1,
+    veri = {"model": MODEL, "stream": False, "keep_alive": -1,
             "options": {"num_predict": 300},
             "messages": [{"role": "system", "content": "Sen ceyobot'sun. Seni ceyo0134 yaptı. Kısa, samimi ve Türkçe cevap ver."},
                          {"role": "user", "content": metin}]}
@@ -58,23 +60,30 @@ async def sor(metin):
             return (await r.json())["message"]["content"]
 
 
+async def cevapla(m, metin):
+    async with m.channel.typing():
+        try:
+            cevap = await sor(metin)
+        except Exception as e:
+            print("model hatasi:", type(e).__name__)
+            cevap = "Model şu an cevap veremedi."
+    await m.reply(cevap[:2000] or "...", allowed_mentions=discord.AllowedMentions.none())
+
+
 @client.event
 async def on_message(m):
     if m.guild and not m.author.bot and client.user in m.mentions:
-        if kilit.locked():
-            return  # meşgulken gelenler alınmaz
         metin = m.content.replace(f"<@{client.user.id}>", "").strip() or "Selam"
+        if m.author.name == ONCELIKLI:
+            await cevapla(m, metin)  # beklemeden, biter bitmez
+            return
+        if kilit.locked():
+            return  # yazarken gelenler alınmaz
         async with kilit:
-            async with m.channel.typing():
-                try:
-                    cevap = await sor(metin)
-                except Exception as e:
-                    print("model hatasi:", type(e).__name__)
-                    cevap = "Model şu an cevap veremedi."
             try:
-                await m.reply(cevap[:2000] or "...", allowed_mentions=discord.AllowedMentions.none())
+                await cevapla(m, metin)
             finally:
-                await asyncio.sleep(10)
+                await asyncio.sleep(2)
         return
     if m.guild or m.author.bot or m.author.id == OWNER_ID:
         return
