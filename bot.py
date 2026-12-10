@@ -2,6 +2,7 @@ import asyncio
 import os
 import random
 import re
+import sys
 import aiohttp
 import discord
 from discord import app_commands
@@ -10,7 +11,9 @@ from dotenv import load_dotenv
 load_dotenv()
 OWNER_ID = int(os.environ.get("OWNER_ID") or 0)
 
-client = discord.Client(intents=discord.Intents.default())
+intents = discord.Intents.default()
+intents.message_content = os.environ.get("MC_KAPALI") != "1"  # Developer Portal'da açık değilse otomatik kapanır
+client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
 
 
@@ -63,6 +66,7 @@ async def sor(metin):
 BEKLE = "✍️ **Şu an yazıyor...**\nMesajınız yazdığınız uzunluğa göre cevap süresi uzayacak."
 MESGUL = "✍️ **Şu an yazıyor, bekle...** Cevabı bitince tekrar etiketle."
 SIRADA = "✍️ **Şu an yazıyor, bekle...** Sıradasın, bitince sana yazacak."
+GORUNMUYOR = "👀 Mesajını göremedim, beni direkt **@ceyobot** (rol değil, bot) olarak etiketleyip tekrar yaz."
 YOK = discord.AllowedMentions.none()
 
 
@@ -100,7 +104,10 @@ async def on_message(m):
         return
     if not etiketlendi(m):
         return
-    metin = re.sub(r"<@[!&]?\d+>", "", m.content).strip() or "Selam"
+    metin = re.sub(r"<@[!&]?\d+>", "", m.content).strip()
+    if not metin and not m.content and not m.attachments:  # Discord içeriği bota göstermedi
+        return await m.reply(GORUNMUYOR, allowed_mentions=YOK)
+    metin = metin or "Selam"
     if m.author.name == ONCELIKLI:
         if kilit.locked():
             await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
@@ -125,4 +132,8 @@ async def setup_hook():
     await tree.sync()
 
 
-client.run(os.environ["DISCORD_TOKEN"])
+try:
+    client.run(os.environ["DISCORD_TOKEN"])
+except discord.PrivilegedIntentsRequired:
+    print("Message Content Intent kapali, onsuz aciliyor")
+    os.execve(sys.executable, [sys.executable] + sys.argv, {**os.environ, "MC_KAPALI": "1"})
