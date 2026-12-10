@@ -62,6 +62,7 @@ async def sor(metin):
 
 BEKLE = "✍️ **Şu an yazıyor...**\nMesajınız yazdığınız uzunluğa göre cevap süresi uzayacak."
 MESGUL = "✍️ **Şu an yazıyor, bekle...** Cevabı bitince tekrar etiketle."
+SIRADA = "✍️ **Şu an yazıyor, bekle...** Sıradasın, bitince sana yazacak."
 YOK = discord.AllowedMentions.none()
 
 
@@ -101,11 +102,13 @@ async def on_message(m):
         return
     metin = re.sub(r"<@[!&]?\d+>", "", m.content).strip() or "Selam"
     if m.author.name == ONCELIKLI:
+        if kilit.locked():
+            await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
         async with kilit:  # reddedilmez, sıradaki ilk o
             await cevapla(m, metin)
         return
     if kilit.locked():
-        await m.reply(MESGUL, allowed_mentions=YOK, delete_after=8)
+        await m.reply(MESGUL, allowed_mentions=YOK, delete_after=15)
         return  # yazarken gelenler alınmaz
     async with kilit:
         try:
