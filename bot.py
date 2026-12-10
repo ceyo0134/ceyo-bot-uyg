@@ -33,7 +33,7 @@ async def panel(i: discord.Interaction):
 
 
 kilit = asyncio.Lock()
-MODEL = "gemma3:4b"
+MODEL = "aya-expanse:8b"
 ONCELIKLI = "ceyo0134_yt"  # bu kullanici sira beklemez
 
 YAPIMCI_SORUSU = re.compile(
@@ -60,14 +60,20 @@ async def sor(metin):
             return (await r.json())["message"]["content"]
 
 
+BEKLE = "✍️ **Şu an yazıyor...**\nMesajınız yazdığınız uzunluğa göre cevap süresi uzayacak."
+MESGUL = "⏳ Şu an başka birine yazıyor, cevabı bitince tekrar etiketle."
+YOK = discord.AllowedMentions.none()
+
+
 async def cevapla(m, metin):
+    durum = await m.reply(BEKLE, allowed_mentions=YOK)
     async with m.channel.typing():
         try:
             cevap = await sor(metin)
         except Exception as e:
             print("model hatasi:", type(e).__name__)
             cevap = "Model şu an cevap veremedi."
-    await m.reply(cevap[:2000] or "...", allowed_mentions=discord.AllowedMentions.none())
+    await durum.edit(content=cevap[:2000] or "...", allowed_mentions=YOK)
 
 
 @client.event
@@ -78,6 +84,7 @@ async def on_message(m):
             await cevapla(m, metin)  # beklemeden, biter bitmez
             return
         if kilit.locked():
+            await m.reply(MESGUL, allowed_mentions=YOK, delete_after=8)
             return  # yazarken gelenler alınmaz
         async with kilit:
             try:
