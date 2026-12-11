@@ -4,6 +4,8 @@ import os
 import random
 import re
 import sys
+import time
+from typing import Optional
 import aiohttp
 import discord
 from discord import app_commands
@@ -47,6 +49,10 @@ CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün e
             "Tabii ki ceyo0134!", "Arkamdaki isim: ceyo0134.", "ceyo0134 kurdu beni, buradayım.",
             "Patron belli: ceyo0134.", "Beni hayata geçiren ceyo0134."]
 son_cevap = ""
+KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
+KOMUT_CEVABI = (f"Komutlarım: /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
+                f"/uyari-sifirla, /yavaslat, /kilitle, /kilit-ac, /rol-ver, /rol-al, /nick, /bilgi. "
+                f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum.")
 
 
 SISTEM = """Sen ceyobot'sun. Bir Discord sunucusunda arkadaşlarla sohbet eden, sakin, samimi, gerçek bir insan gibi yazan birisin. Seni ceyo0134 yaptı.
@@ -61,7 +67,8 @@ KURALLAR:
 - Bilmediğin şeyi uydurma, bilmiyorsan 'bilmiyorum' de. Saçma ya da alakasız bir şey söyleme.
 - 'Yapay zekayım', 'görüş bildiremem' deme; kendi fikrini söyle.
 - Önceki konuşmayı hatırla; 'ceyobot' senin mesajlarındır.
-- Nasihat verme, sakinleştirmeye çalışma. Cevabın başına isim yazma."""
+- Nasihat verme, sakinleştirmeye çalışma. Cevabın başına isim yazma.
+- Moderasyon komutların var (mute, ban, kick, temizle vb.). Onları sadece ceyo0134_yt kullanabilir; başkası isterse 'onları sadece ceyo0134 kullanabiliyor' de. Ağır küfürleri silip uyarırsın, amk/aq gibi hafif kısaltmalara karışmazsın."""
 
 ORNEKLER = [
     ("Ali: sen malsın", "haha tamam ya, kabul"),
@@ -192,6 +199,8 @@ async def sor(isim, metin, gecmis=()):
     if YAPIMCI_SORUSU.search(metin):
         son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
         return son_cevap
+    if KOMUT_SORUSU.search(metin):
+        return KOMUT_CEVABI
     mesajlar = mesaj_kur(isim, metin, gecmis)
     temel = mesajlar[-1]["content"]
     onceki = [g[len("ceyobot: "):] for g in gecmis if g.startswith("ceyobot: ")][-3:]
@@ -274,6 +283,8 @@ async def on_message(m):
             owner = await client.fetch_user(OWNER_ID)
             await owner.send(f"📩 {m.author.id} {m.author.name}\n{m.content[:1800]}", allowed_mentions=YOK)
         return
+    if kufur_mu(m.content):
+        return await kufur_tepki(m)
     if not etiketlendi(m):
         return
     metin = temizle(m.content)
@@ -297,6 +308,275 @@ async def on_message(m):
             await cevapla(m, metin)
         finally:
             await asyncio.sleep(2)
+
+
+# ================= KUFUR FILTRESI (sadece agir kufurler, amk/aq gibi kisaltmalara karismaz) =================
+_TR = str.maketrans("ıİöÖüÜşŞğĞçÇ", "iioouussggcc")
+# Kendine gore ekle/cikar: bosluksuz, kucuk harf, Turkce karaktersiz yaz
+AGIR_KELIMELER = ["aminakoy", "aminikoy", "ananisik", "bacinisik", "orospu", "yarrak", "amcik",
+                  "sikeyim", "sikerim", "sikecem", "gotveren", "pezevenk", "ibne"]
+
+
+def _esnek(kelime):
+    """Harf uzatma (aminaaa) ve araya nokta/bosluk koymayi (a.m.i.n.a) da yakalar."""
+    return r"[\s\.\-_\*]{0,2}".join(c + "+" for c in kelime)
+
+
+KUFUR = re.compile(r"(?<![a-z])(?:" + "|".join(_esnek(k) for k in AGIR_KELIMELER) + ")")
+
+
+def kufur_mu(metin):
+    return bool(metin) and bool(KUFUR.search(metin.translate(_TR).lower()))
+
+
+async def kufur_tepki(m):
+    try:
+        await m.delete()
+    except Exception as e:
+        print("silme hatasi:", type(e).__name__)
+    try:
+        await m.channel.send(f"{m.author.mention} küfür etme, mesajın silindi.",
+                             allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=10)
+    except Exception as e:
+        print("uyari hatasi:", type(e).__name__)
+
+
+# ================= MODERASYON KOMUTLARI (sadece ceyo0134_yt) =================
+GOREVLER = set()
+PLAN = set()
+UYARILAR = {}
+BITIS = re.compile(r"\[bitis:(\d+)\]")
+
+
+def yetkili(u):
+    return u.name == ONCELIKLI or bool(OWNER_ID and u.id == OWNER_ID)
+
+
+def mod(ad, aciklama, **opis):
+    def sar(f):
+        f = app_commands.check(lambda i: yetkili(i.user))(f)
+        if opis:
+            f = app_commands.describe(**opis)(f)
+        f = app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)(f)
+        f = app_commands.allowed_installs(guilds=True, users=False)(f)
+        return tree.command(name=ad, description=aciklama)(f)
+    return sar
+
+
+@tree.error
+async def komut_hatasi(i, hata):
+    if isinstance(hata, app_commands.CheckFailure):
+        yaz = "Yetkin yok."
+    else:
+        print("komut hatasi:", type(hata).__name__, hata)
+        yaz = "Komut çalışmadı. Yetkilerimi ve rol sırasını kontrol et."
+    try:
+        if i.response.is_done():
+            await i.followup.send(yaz, ephemeral=True)
+        else:
+            await i.response.send_message(yaz, ephemeral=True)
+    except Exception:
+        pass
+
+
+def sure_yaz(dk):
+    g, dk = divmod(dk, 1440)
+    s, d = divmod(dk, 60)
+    p = [f"{g} gün" if g else "", f"{s} saat" if s else "", f"{d} dk" if d else ""]
+    return " ".join(x for x in p if x) or "0 dk"
+
+
+async def korumali(i, hedef):
+    if hedef.id in (i.user.id, client.user.id) or (OWNER_ID and hedef.id == OWNER_ID):
+        await i.response.send_message("Bunu yapamam.", ephemeral=True)
+        return True
+    return False
+
+
+async def _ban_ac(guild, uid, bitis):
+    try:
+        bekle = bitis - time.time()
+        if bekle > 0:
+            await asyncio.sleep(bekle)
+        try:
+            e = await guild.fetch_ban(discord.Object(id=uid))
+        except discord.NotFound:
+            return  # zaten acilmis
+        m = BITIS.search(e.reason or "")
+        if not m or int(m.group(1)) != bitis:
+            return  # ban sonradan degistirilmis (kalici ban vb.), dokunma
+        await guild.unban(discord.Object(id=uid), reason="Süreli ban bitti")
+    except Exception as e:
+        print("ban acma hatasi:", type(e).__name__)
+    finally:
+        PLAN.discard((guild.id, uid, bitis))
+
+
+def ban_planla(guild, uid, bitis):
+    anahtar = (guild.id, uid, bitis)
+    if anahtar in PLAN:
+        return
+    PLAN.add(anahtar)
+    g = asyncio.create_task(_ban_ac(guild, uid, bitis))
+    GOREVLER.add(g)
+    g.add_done_callback(GOREVLER.discard)
+
+
+@mod("mute", "Susturur (timeout)", uye="Kim", dakika="Kaç dakika (en fazla 40320 = 28 gün)", sebep="Sebep")
+async def mute(i: discord.Interaction, uye: discord.Member, dakika: app_commands.Range[int, 1, 40320],
+               sebep: str = "Sebep yok"):
+    if await korumali(i, uye):
+        return
+    await uye.timeout(datetime.timedelta(minutes=dakika), reason=f"{i.user}: {sebep}"[:500])
+    await i.response.send_message(f"🔇 {uye.mention} {sure_yaz(dakika)} susturuldu. Sebep: {sebep}")
+
+
+@mod("unmute", "Susturmayı kaldırır", uye="Kim")
+async def unmute(i: discord.Interaction, uye: discord.Member):
+    await uye.timeout(None, reason=f"{i.user}")
+    await i.response.send_message(f"🔊 {uye.mention} susturması kaldırıldı.")
+
+
+@mod("kick", "Sunucudan atar", uye="Kim", sebep="Sebep")
+async def kick(i: discord.Interaction, uye: discord.Member, sebep: str = "Sebep yok"):
+    if await korumali(i, uye):
+        return
+    await uye.kick(reason=f"{i.user}: {sebep}"[:500])
+    await i.response.send_message(f"👢 **{uye.display_name}** atıldı. Sebep: {sebep}")
+
+
+@mod("ban", "Banlar (dakika verirsen süreli)", kisi="Kim", sebep="Sebep",
+     dakika="0 = kalıcı, doluysa o kadar dakika sonra açılır", mesaj_sil="Son kaç günün mesajları silinsin (0-7)")
+async def ban(i: discord.Interaction, kisi: discord.User, sebep: str = "Sebep yok",
+              dakika: app_commands.Range[int, 0, 525600] = 0, mesaj_sil: app_commands.Range[int, 0, 7] = 0):
+    if await korumali(i, kisi):
+        return
+    bitis = int(time.time() + dakika * 60) if dakika else 0
+    neden = f"{i.user}: {sebep[:300]}" + (f" [bitis:{bitis}]" if bitis else "")
+    await i.guild.ban(kisi, reason=neden, delete_message_seconds=mesaj_sil * 86400)
+    ek = ""
+    if bitis:
+        ban_planla(i.guild, kisi.id, bitis)
+        ek = f" {sure_yaz(dakika)} sonra açılacak."
+    await i.response.send_message(f"🔨 **{kisi.display_name}** banlandı.{ek} Sebep: {sebep}")
+
+
+@mod("unban", "Banı kaldırır", kisi_id="Kullanıcı ID'si")
+async def unban(i: discord.Interaction, kisi_id: str):
+    try:
+        uid = int(kisi_id.strip())
+    except ValueError:
+        return await i.response.send_message("Geçerli bir ID yaz.", ephemeral=True)
+    try:
+        await i.guild.unban(discord.Object(id=uid), reason=f"{i.user}")
+    except discord.NotFound:
+        return await i.response.send_message("Bu kişi banlı değil.", ephemeral=True)
+    await i.response.send_message(f"✅ {uid} banı kaldırıldı.")
+
+
+@mod("temizle", "Mesaj siler", sayi="Kaç mesaj (1-100)", uye="Sadece bu kişinin mesajları")
+async def temizle(i: discord.Interaction, sayi: app_commands.Range[int, 1, 100], uye: Optional[discord.Member] = None):
+    await i.response.defer(ephemeral=True)
+    kontrol = (lambda x: x.author.id == uye.id) if uye else None
+    silinen = await i.channel.purge(limit=sayi, check=kontrol)
+    await i.followup.send(f"🧹 {len(silinen)} mesaj silindi.", ephemeral=True)
+
+
+@mod("uyari", "Uyarı verir", uye="Kim", sebep="Sebep")
+async def uyari(i: discord.Interaction, uye: discord.Member, sebep: str = "Sebep yok"):
+    liste = UYARILAR.setdefault((i.guild_id, uye.id), [])
+    liste.append(sebep)
+    await i.response.send_message(f"⚠️ {uye.mention} uyarıldı ({len(liste)}). Sebep: {sebep}")
+
+
+@mod("uyarilar", "Kişinin uyarılarını gösterir", uye="Kim")
+async def uyarilar(i: discord.Interaction, uye: discord.Member):
+    liste = UYARILAR.get((i.guild_id, uye.id), [])
+    yaz = "\n".join(f"{n}. {s}" for n, s in enumerate(liste, 1)) or "Uyarısı yok."
+    await i.response.send_message(f"**{uye.display_name}**:\n{yaz}"[:1900], ephemeral=True)
+
+
+@mod("uyari-sifirla", "Uyarıları siler", uye="Kim")
+async def uyari_sifirla(i: discord.Interaction, uye: discord.Member):
+    UYARILAR.pop((i.guild_id, uye.id), None)
+    await i.response.send_message(f"✅ {uye.display_name} uyarıları silindi.", ephemeral=True)
+
+
+@mod("yavaslat", "Kanalda yavaş mod", saniye="0 = kapat, en fazla 21600")
+async def yavaslat(i: discord.Interaction, saniye: app_commands.Range[int, 0, 21600]):
+    await i.channel.edit(slowmode_delay=saniye, reason=f"{i.user}")
+    await i.response.send_message("🐢 Yavaş mod kapatıldı." if not saniye else f"🐢 Yavaş mod: {saniye} sn.")
+
+
+async def _kilit(i, kilitli):
+    rol = i.guild.default_role
+    ow = i.channel.overwrites_for(rol)
+    ow.send_messages = False if kilitli else None
+    await i.channel.set_permissions(rol, overwrite=ow, reason=f"{i.user}")
+    await i.response.send_message("🔒 Kanal kilitlendi." if kilitli else "🔓 Kanal açıldı.")
+
+
+@mod("kilitle", "Kanalı herkese yazmaya kapatır")
+async def kilitle(i: discord.Interaction):
+    await _kilit(i, True)
+
+
+@mod("kilit-ac", "Kanalın kilidini açar")
+async def kilit_ac(i: discord.Interaction):
+    await _kilit(i, False)
+
+
+@mod("rol-ver", "Rol verir", uye="Kim", rol="Hangi rol")
+async def rol_ver(i: discord.Interaction, uye: discord.Member, rol: discord.Role):
+    await uye.add_roles(rol, reason=f"{i.user}")
+    await i.response.send_message(f"✅ {uye.display_name} kişisine **{rol.name}** verildi.", allowed_mentions=YOK)
+
+
+@mod("rol-al", "Rolü geri alır", uye="Kim", rol="Hangi rol")
+async def rol_al(i: discord.Interaction, uye: discord.Member, rol: discord.Role):
+    await uye.remove_roles(rol, reason=f"{i.user}")
+    await i.response.send_message(f"✅ {uye.display_name} kişisinden **{rol.name}** alındı.", allowed_mentions=YOK)
+
+
+@mod("nick", "Takma ad değiştirir", uye="Kim", isim="Yeni isim (boş bırakırsan sıfırlar)")
+async def nick(i: discord.Interaction, uye: discord.Member, isim: str = ""):
+    await uye.edit(nick=isim or None, reason=f"{i.user}")
+    await i.response.send_message("✅ Takma ad güncellendi.", ephemeral=True)
+
+
+@mod("bilgi", "Kişi hakkında bilgi", uye="Kim")
+async def bilgi(i: discord.Interaction, uye: discord.Member):
+    roller = (", ".join(r.name for r in uye.roles[1:]) or "yok")[:500]
+    katildi = discord.utils.format_dt(uye.joined_at, "D") if uye.joined_at else "?"
+    await i.response.send_message(
+        f"**{uye}** ({uye.id})\nHesap: {discord.utils.format_dt(uye.created_at, 'D')}\n"
+        f"Katıldı: {katildi}\nRoller: {roller}\nUyarı: {len(UYARILAR.get((i.guild_id, uye.id), []))}",
+        ephemeral=True, allowed_mentions=YOK)
+
+
+@mod("yardim", "Komut listesi")
+async def yardim(i: discord.Interaction):
+    await i.response.send_message(KOMUT_CEVABI, ephemeral=True)
+
+
+_taradi = False
+
+
+@client.event
+async def on_ready():
+    """Acilista sureli banlari Discord'daki ban sebeplerinden okuyup yeniden planlar."""
+    global _taradi
+    if _taradi:
+        return
+    _taradi = True
+    for g in client.guilds:
+        try:
+            async for b in g.bans(limit=None):
+                m = BITIS.search(b.reason or "")
+                if m:
+                    ban_planla(g, b.user.id, int(m.group(1)))
+        except Exception as e:
+            print("ban tarama hatasi:", type(e).__name__)
 
 
 @client.event
