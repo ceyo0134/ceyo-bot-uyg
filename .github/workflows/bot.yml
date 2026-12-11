@@ -12,6 +12,7 @@ on:
         default: "hayir"
 permissions:
   contents: read
+  actions: write
 concurrency:
   group: ceyobot
   cancel-in-progress: true
@@ -48,3 +49,12 @@ jobs:
             timeout $parca python bot.py || true
             if [ $((son - SECONDS)) -gt 10 ]; then sleep 10; else break; fi
           done
+      - name: Yeniden baslat (dongu)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DK: ${{ inputs.dakika }}
+          SAATLIK: ${{ inputs.saatlik }}
+        run: |
+          sleep 60
+          gh workflow run bot.yml --ref "${{ github.ref_name }}" -f dakika="$DK" -f saatlik="$SAATLIK"
