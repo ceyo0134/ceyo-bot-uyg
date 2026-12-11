@@ -312,21 +312,34 @@ async def on_message(m):
 
 # ================= KUFUR FILTRESI (sadece agir kufurler, amk/aq gibi kisaltmalara karismaz) =================
 _TR = str.maketrans("ıİöÖüÜşŞğĞçÇ", "iioouussggcc")
-# Kendine gore ekle/cikar: bosluksuz, kucuk harf, Turkce karaktersiz yaz
-AGIR_KELIMELER = ["aminakoy", "aminikoy", "ananisik", "bacinisik", "orospu", "yarrak", "amcik",
-                  "sikeyim", "sikerim", "sikecem", "gotveren", "pezevenk", "ibne"]
+_LEET = str.maketrans("013457@$", "oieastas")  # s1keyim, 0rospu gibi yazimlar
+# Kendine gore ekle/cikar: kucuk harf, Turkce karaktersiz yaz. Bosluk = kelimeler arasi bosluk serbest.
+# AGIR_KELIMELER: kelimenin devami olsa da yakalar (orospu -> orospucocugu). Sadece basi kontrol edilir.
+AGIR_KELIMELER = [
+    "amina koy", "amina kod", "amini koy", "amini sik", "anani sik", "anasini sik", "bacini sik",
+    "orospu", "oruspu", "orosbu", "pezevenk", "ibne", "amcik", "amcig",
+    "yarak", "yarag", "yarra", "dalyarak",
+    "siktir", "hasiktir", "sikey", "siker", "sikec", "sicayim", "sokayim",
+    "gotveren", "gotlek", "gotun",
+    "kahpe", "kahbe", "kaltak", "fahise", "kancik", "kevase", "gavat", "yavsak",
+    "fuck", "motherfuck", "bitch", "asshole",
+]
+# TAM_KELIMELER: sadece tam kelime olarak yakalar (bok -> yakalar, bokeh -> yakalamaz)
+TAM_KELIMELER = ["bok", "boku", "bokum", "boktan", "bokunu", "pust", "pustlar", "tasak", "tasaklar"]
 
 
 def _esnek(kelime):
-    """Harf uzatma (aminaaa) ve araya nokta/bosluk koymayi (a.m.i.n.a) da yakalar."""
-    return r"[\s\.\-_\*]{0,2}".join(c + "+" for c in kelime)
+    """Harf uzatma (aminaaa) ve harf arasina nokta koymayi (a.m.i.n.a) da yakalar."""
+    parca = [r"[\.\-_\*]{0,2}".join(c + "+" for c in k) for k in kelime.split()]
+    return r"[\s\.\-_\*]{0,3}".join(parca)
 
 
-KUFUR = re.compile(r"(?<![a-z])(?:" + "|".join(_esnek(k) for k in AGIR_KELIMELER) + ")")
+KUFUR = re.compile(r"(?<![a-z])(?:(?:" + "|".join(_esnek(k) for k in AGIR_KELIMELER) + r")|(?:"
+                   + "|".join(_esnek(k) for k in TAM_KELIMELER) + r")(?![a-z]))")
 
 
 def kufur_mu(metin):
-    return bool(metin) and bool(KUFUR.search(metin.translate(_TR).lower()))
+    return bool(metin) and bool(KUFUR.search(metin.translate(_TR).lower().translate(_LEET)))
 
 
 async def kufur_tepki(m):
