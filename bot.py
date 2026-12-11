@@ -319,13 +319,13 @@ AGIR_KELIMELER = [
     "amina koy", "amina kod", "amini koy", "amini sik", "anani sik", "anasini sik", "bacini sik",
     "orospu", "oruspu", "orosbu", "pezevenk", "ibne", "amcik", "amcig",
     "yarak", "yarag", "yarra", "dalyarak",
-    "siktir", "hasiktir", "sikey", "siker", "sikec", "sicayim", "sokayim",
+    "siktir", "sikey", "siker", "sikec", "sokayim",
     "gotveren", "gotlek", "gotun",
     "kahpe", "kahbe", "kaltak", "fahise", "kancik", "kevase", "gavat", "yavsak",
     "fuck", "motherfuck", "bitch", "asshole",
 ]
 # TAM_KELIMELER: sadece tam kelime olarak yakalar (bok -> yakalar, bokeh -> yakalamaz)
-TAM_KELIMELER = ["bok", "boku", "bokum", "boktan", "bokunu", "pust", "pustlar", "tasak", "tasaklar"]
+TAM_KELIMELER = ["pust", "pustlar", "tasak", "tasaklar"]
 
 
 def _esnek(kelime):
