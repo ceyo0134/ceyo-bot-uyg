@@ -172,27 +172,18 @@ async def _model(mesajlar, sicaklik=0.7):
 
 
 def mesaj_kur(isim, metin, gecmis):
-    """Geçmişi gerçek sohbet mesajları (user/assistant) olarak kurar."""
+    """Geçmişi sadece bilgi olarak verir; cevap yalnızca son mesaja verilir."""
     mesajlar = [{"role": "system", "content": SISTEM}]
     for u, b in ORNEKLER:
         mesajlar += [{"role": "user", "content": u}, {"role": "assistant", "content": b}]
-    taban = len(mesajlar)
-    for satir in gecmis:
-        if satir.startswith("ceyobot: "):
-            rol, icerik = "assistant", satir[len("ceyobot: "):]
-        else:
-            rol, icerik = "user", satir
-        if rol == "assistant" and len(mesajlar) == taban:
-            continue  # geçmiş bot mesajıyla başlıyorsa atla, örneklerin içine karışmasın
-        if mesajlar[-1]["role"] == rol:
-            mesajlar[-1]["content"] += "\n" + icerik
-        else:
-            mesajlar.append({"role": rol, "content": icerik})
-    son = f"{isim}: {metin}"
-    if mesajlar[-1]["role"] == "user":
-        mesajlar[-1]["content"] += "\n" + son
+    son = f"Şimdi sana yazan {isim}: {metin}"
+    if gecmis:
+        dokum = "\n".join(gecmis)
+        icerik = (f"[Önceki sohbet, sadece bilgi için. Bunlara cevap verme:]\n{dokum}\n\n"
+                  f"[Cevap vereceğin SON mesaj:]\n{son}")
     else:
-        mesajlar.append({"role": "user", "content": son})
+        icerik = son
+    mesajlar.append({"role": "user", "content": icerik})
     return mesajlar
 
 
