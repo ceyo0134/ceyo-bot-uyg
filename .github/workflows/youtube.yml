@@ -1,16 +1,18 @@
 name: YouTube bildirimi
 on:
   schedule:
-    - cron: "3-59/5 * * * *"
+    - cron: "3-59/15 * * * *"  # dongu durursa yeniden baslatir
   workflow_dispatch:
 permissions:
   contents: read
+  actions: write
 concurrency:
   group: youtube-bildirim
+  cancel-in-progress: false
 jobs:
   kontrol:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -18,12 +20,22 @@ jobs:
           path: youtube-durum.json
           key: youtube-durum-${{ github.run_id }}
           restore-keys: youtube-durum-
-      - name: Yeni icerik kontrolu
+      - name: 2 dakikada bir kontrol et
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
-        run: python3 .github/scripts/youtube.py
+        run: |
+          son=$((SECONDS + 330 * 60))
+          while [ $SECONDS -lt $son ]; do
+            python3 .github/scripts/youtube.py || true
+            sleep 120
+          done
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && hashFiles('youtube-durum.json') != '' }}
+        if: ${{ always() && hashFiles('youtube-durum.json') != '' }}
         with:
           path: youtube-durum.json
           key: youtube-durum-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Yeniden baslat (dongu)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run youtube.yml --ref "${{ github.ref_name }}"

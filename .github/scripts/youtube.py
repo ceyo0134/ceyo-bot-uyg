@@ -58,6 +58,14 @@ def dc_kanallari():
     return bulunan
 
 
+def atilmis(kanal, link):
+    """Link kanalın son mesajlarında varsa tekrar atma (geçmiş okunamazsa atlanmaz)."""
+    try:
+        return any(link in m.get("content", "") for m in dc(f"/channels/{kanal}/messages?limit=50"))
+    except Exception:
+        return False
+
+
 def main():
     kanallar = dc_kanallari()
     if not kanallar:
@@ -85,6 +93,8 @@ def main():
                 continue
             try:
                 for k in kanallar:
+                    if atilmis(k, link):
+                        continue
                     dc(f"/channels/{k}/messages", {"content": "@everyone " + link, "allowed_mentions": {"parse": ["everyone"]}})
             except Exception as e:  # kaydetme, sonraki çalışmada tekrar denensin
                 print(f"::error::Discord'a gonderilemedi: {type(e).__name__} {e}")
