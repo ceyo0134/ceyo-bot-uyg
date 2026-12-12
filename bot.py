@@ -488,7 +488,7 @@ async def unban(i: discord.Interaction, kisi_id: str):
 
 
 @mod("temizle", "Mesaj siler", sayi="Kaç mesaj (1-100)", uye="Sadece bu kişinin mesajları")
-async def temizle(i: discord.Interaction, sayi: app_commands.Range[int, 1, 100], uye: Optional[discord.Member] = None):
+async def temizle_komut(i: discord.Interaction, sayi: app_commands.Range[int, 1, 100], uye: Optional[discord.Member] = None):
     await i.response.defer(ephemeral=True)
     kontrol = (lambda x: x.author.id == uye.id) if uye else None
     silinen = await i.channel.purge(limit=sayi, check=kontrol)
