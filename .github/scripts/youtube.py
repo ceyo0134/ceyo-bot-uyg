@@ -85,7 +85,7 @@ def main():
                 continue
             try:
                 for k in kanallar:
-                    dc(f"/channels/{k}/messages", {"content": link, "allowed_mentions": {"parse": []}})
+                    dc(f"/channels/{k}/messages", {"content": "@everyone " + link, "allowed_mentions": {"parse": ["everyone"]}})
             except Exception as e:  # kaydetme, sonraki çalışmada tekrar denensin
                 print(f"::error::Discord'a gonderilemedi: {type(e).__name__} {e}")
                 hata = True
