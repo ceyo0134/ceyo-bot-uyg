@@ -9,13 +9,34 @@ on:
       tur:
         required: false
         default: kanal
+      dosya:
+        description: Indirilip ek olarak gonderilecek resim linki (https)
+        required: false
+        default: ""
 permissions: {}
 jobs:
   gonder:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - name: Resmi indirip gonder
+        if: ${{ inputs.dosya != '' }}
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          KANAL: ${{ inputs.kanal }}
+          MESAJ: ${{ inputs.mesaj }}
+          DOSYA: ${{ inputs.dosya }}
+        run: |
+          [[ "$KANAL" =~ ^[0-9]+$ && "$DOSYA" == https://* ]] || exit 1
+          UA="ceyobot/1.0 (https://github.com/ceyo0134/ceyo-bot-uyg)"
+          tur=$(curl -fsSL --proto '=https' --proto-redir '=https' --max-filesize 8000000 -A "$UA" -o /tmp/resim -w '%{content_type}' "$DOSYA")
+          case "$tur" in image/jpeg*) u=jpg;; image/png*) u=png;; image/gif*) u=gif;; image/webp*) u=webp;; *) echo "resim degil: $tur"; exit 1;; esac
+          curl -fsS -o /dev/null -A "$UA" -H "Authorization: Bot $DISCORD_TOKEN" \
+            --form-string "payload_json=$(jq -nc --arg c "$MESAJ" '{content:$c,allowed_mentions:{parse:[]}}')" \
+            -F "files[0]=@/tmp/resim;filename=resim.$u" \
+            "https://discord.com/api/v10/channels/$KANAL/messages"
       - name: Gonder
+        if: ${{ inputs.dosya == '' }}
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
         run: |
