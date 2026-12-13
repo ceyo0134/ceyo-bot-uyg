@@ -353,8 +353,18 @@ KUFUR = re.compile(r"(?<![a-z])(?:(?:" + "|".join(_esnek(k) for k in AGIR_KELIME
                    + "|".join(_esnek(k) for k in TAM_KELIMELER) + r")(?![a-z]))")
 
 
+# Bunlar Turkce harflerle kontrol edilir: "sık" (sık sık) ile "sik" karismasin. Sadece tam kelime.
+DOTLU_KELIMELER = ["sik", "sikim", "sikik", "sikiş", "sikis", "sikiyim", "sikti", "siktim",
+                   "sikmiş", "sikmis", "göt", "piç"]
+DOTLU = re.compile(r"(?<![a-zçğıöşü])(?:" + "|".join(_esnek(k) for k in DOTLU_KELIMELER)
+                   + r")(?![a-zçğıöşü])")
+
+
 def kufur_mu(metin):
-    return bool(metin) and bool(KUFUR.search(metin.translate(_TR).lower().translate(_LEET)))
+    if not metin:
+        return False
+    dotlu = metin.replace("İ", "i").lower().translate(_LEET)
+    return bool(KUFUR.search(metin.translate(_TR).lower().translate(_LEET)) or DOTLU.search(dotlu))
 
 
 async def kufur_tepki(m):
