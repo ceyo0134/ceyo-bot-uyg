@@ -27,6 +27,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - name: Modeli hazirla
+        if: ${{ hashFiles('sustur') == '' }}
         timeout-minutes: 12
         run: |
           hata() { echo "::error::$1: $(tail -c 600 /tmp/o.log | tr '\r\n' '  ')"; exit 1; }

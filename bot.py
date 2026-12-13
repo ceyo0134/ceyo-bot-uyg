@@ -287,6 +287,8 @@ async def on_message(m):
         return await kufur_tepki(m)
     if not etiketlendi(m):
         return
+    if os.path.exists("sustur"):  # manuel mod: etiketlere otomatik cevap yok
+        return
     metin = temizle(m.content)
     if not metin:
         if m.attachments or m.stickers or MEDYA.search(m.content):
