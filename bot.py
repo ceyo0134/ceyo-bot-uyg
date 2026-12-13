@@ -248,6 +248,7 @@ MESGUL = "✍️ **Şu an yazıyor, bekle...** Cevabı bitince tekrar etiketle."
 SIRADA = "✍️ **Şu an yazıyor, bekle...** Sıradasın, bitince sana yazacak."
 GORUNMUYOR = "👀 Mesajını göremedim, beni direkt **@ceyobot** (rol değil, bot) olarak etiketleyip tekrar yaz."
 YOK = discord.AllowedMentions.none()
+BEKLEYEN = {}  # kanal id -> "yazıyor" mesajı
 
 
 async def cevapla(m, metin):
@@ -276,6 +277,15 @@ def etiketlendi(m):
 
 @client.event
 async def on_message(m):
+    # manuel modda botun adıyla cevap gönderilince bekleyen "yazıyor" mesajı silinir
+    if (m.author == client.user and m.content != BEKLE and "küfür etme" not in m.content
+            and not m.interaction_metadata):
+        durum = BEKLEYEN.pop(m.channel.id, None)
+        if durum:
+            try:
+                await durum.delete()
+            except Exception as e:
+                print("silme hatasi:", type(e).__name__)
     if m.author.bot:
         return
     if m.guild is None:  # özelden cevap yok, sadece sana iletilir
@@ -287,7 +297,10 @@ async def on_message(m):
         return await kufur_tepki(m)
     if not etiketlendi(m):
         return
-    if os.path.exists("sustur"):  # manuel mod: etiketlere otomatik cevap yok
+    if os.path.exists("sustur"):  # manuel mod: sadece "yazıyor" gösterir, cevap elle gönderilir
+        if m.channel.id not in BEKLEYEN:
+            BEKLEYEN[m.channel.id] = None
+            BEKLEYEN[m.channel.id] = await m.reply(BEKLE, allowed_mentions=YOK)
         return
     metin = temizle(m.content)
     if not metin:
