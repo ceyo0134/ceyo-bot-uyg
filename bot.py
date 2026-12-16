@@ -607,11 +607,16 @@ async def yardim(i: discord.Interaction):
 
 
 # ---------------- Ses suresi takibi ----------------
-# Seste her tam saat dolunca DM atar ve "X saat kaldı" rolunu verir (yoksa olusturur),
-# sesten cikinca toplam sureyi DM ile bildirir. Durum dosyaya yazilir, yeniden baslatmada kaybolmaz.
+# Seste kalan herkes icin:
+#  - her dakika "X dakika kaldı" rolu (eskisi silinir) + ses kanalina etiketsiz "isim seste X kaldı" mesaji
+#  - her tam saat "X saat kaldı" rolu (eskisi silinir) + kanalda etiketleyerek duyuru + DM
+#  - sesten cikinca toplam sure DM ile, dakika rolu silinir
+# Roller ve kanal yoksa olusturulur. Durum dosyaya yazilir, yeniden baslatmada kaybolmaz.
 SES_DOSYA = os.environ.get("SES_DOSYA", "ses_durumu.json")
-SES_ROL = " saat kaldı"
-SES = {}  # {"guild_id": {"user_id": {"join": unix_ts|None, "awarded": saat, "best": saat}}}
+SES_KANAL = "ses-süreleri"
+SAAT_ROL = " saat kaldı"
+DAKIKA_ROL = " dakika kaldı"
+SES = {}  # {"guild_id": {"user_id": {"join": unix_ts|None, "awarded": saat, "dk": dakika}}}
 
 
 def ses_yukle():
@@ -633,14 +638,18 @@ def ses_kaydet():
 
 
 def ses_kayit(gid, uid):
-    return SES.setdefault(str(gid), {}).setdefault(str(uid), {"join": None, "awarded": 0, "best": 0})
+    return SES.setdefault(str(gid), {}).setdefault(str(uid), {"join": None, "awarded": 0, "dk": 0})
+
+
+def oturum_bitir(e, simdi=None):
+    e["join"], e["awarded"], e["dk"] = simdi, 0, 0
 
 
 def sure_metni(saniye):
     h, kalan = divmod(int(saniye), 3600)
     d, s = divmod(kalan, 60)
     if h:
-        return f"{h} saat {d} dakika"
+        return f"{h} saat {d} dakika" if d else f"{h} saat"
     if d:
         return f"{d} dakika {s} saniye"
     return f"{s} saniye"
@@ -653,20 +662,62 @@ async def dm_at(uye, metin):
         pass  # DM kapali
 
 
-def _saat_rolu_mu(rol):
-    return rol.name.endswith(SES_ROL) and rol.name[: -len(SES_ROL)].isdigit()
+def _rol_turu(rol, ek):
+    return rol.name.endswith(ek) and rol.name[: -len(ek)].isdigit()
 
 
-async def saat_rolu_ver(uye, saat):
-    ad = f"{saat}{SES_ROL}"
-    rol = discord.utils.get(uye.guild.roles, name=ad)
-    if rol is None:
-        rol = await uye.guild.create_role(name=ad, reason="Seste kalma suresi")
-    eski = [r for r in uye.roles if _saat_rolu_mu(r) and r != rol]
+async def rol_ayarla(uye, ek, sayi):
+    """'<sayi><ek>' rolunu verir (yoksa olusturur), ayni turdeki eski rolleri siler. sayi=None: sadece siler."""
+    rol = None
+    if sayi is not None:
+        ad = f"{sayi}{ek}"
+        rol = discord.utils.get(uye.guild.roles, name=ad)
+        if rol is None:
+            rol = await uye.guild.create_role(name=ad, reason="Seste kalma suresi")
+    eski = [r for r in uye.roles if _rol_turu(r, ek) and r != rol]
     if eski:
-        await uye.remove_roles(*eski, reason="Yeni ses suresi rolu")
-    if rol not in uye.roles:
+        await uye.remove_roles(*eski, reason="Ses suresi rolu yenilendi")
+    if rol is not None and rol not in uye.roles:
         await uye.add_roles(rol, reason="Seste kalma suresi")
+
+
+_KANALLAR = {}
+
+
+async def ses_kanali(g):
+    """Bot'un ses sureleri kanalini bulur, yoksa (sadece bot yazabilir sekilde) olusturur."""
+    k = g.get_channel(_KANALLAR.get(g.id, 0)) or discord.utils.get(g.text_channels, name=SES_KANAL)
+    if k is None:
+        try:
+            k = await g.create_text_channel(SES_KANAL, reason="Ses sureleri", overwrites={
+                g.default_role: discord.PermissionOverwrite(send_messages=False),
+                g.me: discord.PermissionOverwrite(send_messages=True, view_channel=True),
+            })
+        except discord.HTTPException as h:
+            print(f"[{g.name}] kanal acilamadi: {h}")
+            return None
+    _KANALLAR[g.id] = k.id
+    return k
+
+
+async def kanala_yaz(g, metin, etiket=None):
+    k = await ses_kanali(g)
+    if k is None:
+        return
+    izin = discord.AllowedMentions(users=[etiket]) if etiket else discord.AllowedMentions.none()
+    try:
+        await k.send(metin, allowed_mentions=izin)
+    except discord.HTTPException as h:
+        print(f"[{g.name}] kanala yazilamadi: {h}")
+
+
+async def _guvenli(is_, g):
+    try:
+        await is_
+    except discord.Forbidden:
+        print(f"[{g.name}] yetki yok (Rolleri Yonet / Kanallari Yonet gerekli)")
+    except discord.HTTPException as h:
+        print(f"[{g.name}] rol hatasi: {h}")
 
 
 def ses_esitle():
@@ -680,12 +731,12 @@ def ses_esitle():
                     continue
                 seste.add((str(g.id), str(u.id)))
                 e = ses_kayit(g.id, u.id)
-                if e["join"] is None:
-                    e["join"], e["awarded"] = simdi, 0
+                if e.get("join") is None:
+                    oturum_bitir(e, simdi)
     for gid, kisiler in SES.items():
         for uid, e in kisiler.items():
             if (gid, uid) not in seste:
-                e["join"], e["awarded"] = None, 0
+                oturum_bitir(e)
     ses_kaydet()
 
 
@@ -695,15 +746,42 @@ async def on_voice_state_update(uye, once, sonra):
         return
     e = ses_kayit(uye.guild.id, uye.id)
     if once.channel is None and sonra.channel is not None:
-        e["join"], e["awarded"] = time.time(), 0
+        oturum_bitir(e, time.time())
         ses_kaydet()
     elif sonra.channel is None:
-        giris = e["join"]
-        e["join"], e["awarded"] = None, 0
+        giris = e.get("join")
+        oturum_bitir(e)
         ses_kaydet()
+        await _guvenli(rol_ayarla(uye, DAKIKA_ROL, None), uye.guild)
         if giris is not None:
             await dm_at(uye, f"**{uye.guild.name}** sunucusunda sesten çıktın. "
                              f"Toplam **{sure_metni(time.time() - giris)}** seste kaldın. 👋")
+
+
+async def ses_kontrol_uye(g, uid, e, simdi):
+    toplam_dk = int((simdi - e["join"]) // 60)
+    if toplam_dk < 1 or toplam_dk <= e.get("dk", 0):
+        return
+    e["dk"] = toplam_dk
+    uye = g.get_member(int(uid))
+    if uye is None:
+        try:
+            uye = await g.fetch_member(int(uid))
+        except discord.HTTPException:
+            return
+    saat, dk = divmod(toplam_dk, 60)
+    if saat > e.get("awarded", 0):  # yeni bir tam saat
+        e["awarded"] = saat
+        await _guvenli(rol_ayarla(uye, SAAT_ROL, saat), g)
+        await kanala_yaz(g, f"🎉 {uye.mention} seste **{saat} saat** kaldı, **{saat}{SAAT_ROL}** rolünü aldın!",
+                         etiket=uye)
+        await dm_at(uye, f"**{g.name}** sunucusunda seste **{saat} saat** kaldın! 🎧")
+    if dk:
+        await _guvenli(rol_ayarla(uye, DAKIKA_ROL, dk), g)
+        sure = f"{saat} saat {dk} dakika" if saat else f"{dk} dakika"
+        await kanala_yaz(g, f"{uye.display_name} seste {sure} kaldı")
+    else:
+        await _guvenli(rol_ayarla(uye, DAKIKA_ROL, None), g)
 
 
 async def ses_dongusu():
@@ -712,31 +790,12 @@ async def ses_dongusu():
             simdi = time.time()
             for g in client.guilds:
                 for uid, e in list(SES.get(str(g.id), {}).items()):
-                    if e["join"] is None:
-                        continue
-                    saat = int((simdi - e["join"]) // 3600)
-                    if saat < 1 or saat <= e["awarded"]:
-                        continue
-                    uye = g.get_member(int(uid))
-                    if uye is None:
-                        try:
-                            uye = await g.fetch_member(int(uid))
-                        except discord.HTTPException:
-                            continue
-                    e["awarded"] = saat
-                    await dm_at(uye, f"**{g.name}** sunucusunda seste **{saat} saat** kaldın! 🎧")
-                    if saat > e.get("best", 0):
-                        e["best"] = saat
-                        try:
-                            await saat_rolu_ver(uye, saat)
-                        except discord.Forbidden:
-                            print(f"[{g.name}] rol yetkisi yok (Rolleri Yonet gerekli)")
-                        except discord.HTTPException as h:
-                            print(f"[{g.name}] rol hatasi: {h}")
+                    if e.get("join") is not None:
+                        await ses_kontrol_uye(g, uid, e, simdi)
             ses_kaydet()
         except Exception as h:
             print("ses dongusu hatasi:", type(h).__name__, h)
-        await asyncio.sleep(60)
+        await asyncio.sleep(15)
 
 
 _ses_basladi = False
