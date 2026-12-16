@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import json
 import os
 import random
 import re
@@ -27,6 +28,14 @@ class Panel(discord.ui.View):
     @discord.ui.button(label="Ping")
     async def ping(self, i, button):
         await i.response.send_message(f"{round(client.latency * 1000)} ms", ephemeral=True)
+
+    @discord.ui.button(label="Sesteki süreler")
+    async def sesteki(self, i, button):
+        simdi = time.time()
+        satirlar = [f"{g.name}: <@{uid}> — {sure_metni(simdi - e['join'])}"
+                    for g in client.guilds for uid, e in SES.get(str(g.id), {}).items() if e["join"]]
+        await i.response.send_message("\n".join(satirlar[:40]) or "Şu an seste kimse yok.",
+                                      ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 @tree.command(name="panel", description="Panel")
@@ -597,13 +606,151 @@ async def yardim(i: discord.Interaction):
     await i.response.send_message(KOMUT_CEVABI, ephemeral=True)
 
 
+# ---------------- Ses suresi takibi ----------------
+# Seste her tam saat dolunca DM atar ve "X saat kaldı" rolunu verir (yoksa olusturur),
+# sesten cikinca toplam sureyi DM ile bildirir. Durum dosyaya yazilir, yeniden baslatmada kaybolmaz.
+SES_DOSYA = os.environ.get("SES_DOSYA", "ses_durumu.json")
+SES_ROL = " saat kaldı"
+SES = {}  # {"guild_id": {"user_id": {"join": unix_ts|None, "awarded": saat, "best": saat}}}
+
+
+def ses_yukle():
+    global SES
+    try:
+        with open(SES_DOSYA) as f:
+            SES = json.load(f)
+    except (FileNotFoundError, ValueError):
+        SES = {}
+
+
+def ses_kaydet():
+    try:
+        with open(SES_DOSYA + ".tmp", "w") as f:
+            json.dump(SES, f)
+        os.replace(SES_DOSYA + ".tmp", SES_DOSYA)
+    except OSError as e:
+        print("ses kayit hatasi:", e)
+
+
+def ses_kayit(gid, uid):
+    return SES.setdefault(str(gid), {}).setdefault(str(uid), {"join": None, "awarded": 0, "best": 0})
+
+
+def sure_metni(saniye):
+    h, kalan = divmod(int(saniye), 3600)
+    d, s = divmod(kalan, 60)
+    if h:
+        return f"{h} saat {d} dakika"
+    if d:
+        return f"{d} dakika {s} saniye"
+    return f"{s} saniye"
+
+
+async def dm_at(uye, metin):
+    try:
+        await uye.send(metin)
+    except discord.HTTPException:
+        pass  # DM kapali
+
+
+def _saat_rolu_mu(rol):
+    return rol.name.endswith(SES_ROL) and rol.name[: -len(SES_ROL)].isdigit()
+
+
+async def saat_rolu_ver(uye, saat):
+    ad = f"{saat}{SES_ROL}"
+    rol = discord.utils.get(uye.guild.roles, name=ad)
+    if rol is None:
+        rol = await uye.guild.create_role(name=ad, reason="Seste kalma suresi")
+    eski = [r for r in uye.roles if _saat_rolu_mu(r) and r != rol]
+    if eski:
+        await uye.remove_roles(*eski, reason="Yeni ses suresi rolu")
+    if rol not in uye.roles:
+        await uye.add_roles(rol, reason="Seste kalma suresi")
+
+
+def ses_esitle():
+    """Acilista: seste olanlari takibe al, seste olmayanlarin oturumunu bitir."""
+    simdi = time.time()
+    seste = set()
+    for g in client.guilds:
+        for k in g.voice_channels + g.stage_channels:
+            for u in k.members:
+                if u.bot:
+                    continue
+                seste.add((str(g.id), str(u.id)))
+                e = ses_kayit(g.id, u.id)
+                if e["join"] is None:
+                    e["join"], e["awarded"] = simdi, 0
+    for gid, kisiler in SES.items():
+        for uid, e in kisiler.items():
+            if (gid, uid) not in seste:
+                e["join"], e["awarded"] = None, 0
+    ses_kaydet()
+
+
+@client.event
+async def on_voice_state_update(uye, once, sonra):
+    if uye.bot:
+        return
+    e = ses_kayit(uye.guild.id, uye.id)
+    if once.channel is None and sonra.channel is not None:
+        e["join"], e["awarded"] = time.time(), 0
+        ses_kaydet()
+    elif sonra.channel is None:
+        giris = e["join"]
+        e["join"], e["awarded"] = None, 0
+        ses_kaydet()
+        if giris is not None:
+            await dm_at(uye, f"**{uye.guild.name}** sunucusunda sesten çıktın. "
+                             f"Toplam **{sure_metni(time.time() - giris)}** seste kaldın. 👋")
+
+
+async def ses_dongusu():
+    while True:
+        try:
+            simdi = time.time()
+            for g in client.guilds:
+                for uid, e in list(SES.get(str(g.id), {}).items()):
+                    if e["join"] is None:
+                        continue
+                    saat = int((simdi - e["join"]) // 3600)
+                    if saat < 1 or saat <= e["awarded"]:
+                        continue
+                    uye = g.get_member(int(uid))
+                    if uye is None:
+                        try:
+                            uye = await g.fetch_member(int(uid))
+                        except discord.HTTPException:
+                            continue
+                    e["awarded"] = saat
+                    await dm_at(uye, f"**{g.name}** sunucusunda seste **{saat} saat** kaldın! 🎧")
+                    if saat > e.get("best", 0):
+                        e["best"] = saat
+                        try:
+                            await saat_rolu_ver(uye, saat)
+                        except discord.Forbidden:
+                            print(f"[{g.name}] rol yetkisi yok (Rolleri Yonet gerekli)")
+                        except discord.HTTPException as h:
+                            print(f"[{g.name}] rol hatasi: {h}")
+            ses_kaydet()
+        except Exception as h:
+            print("ses dongusu hatasi:", type(h).__name__, h)
+        await asyncio.sleep(60)
+
+
+_ses_basladi = False
 _taradi = False
 
 
 @client.event
 async def on_ready():
     """Acilista sureli banlari Discord'daki ban sebeplerinden okuyup yeniden planlar."""
-    global _taradi
+    global _taradi, _ses_basladi
+    ses_esitle()
+    if not _ses_basladi:
+        _ses_basladi = True
+        asyncio.create_task(ses_dongusu())
     if _taradi:
         return
     _taradi = True
@@ -622,6 +769,7 @@ async def setup_hook():
     global OWNER_ID
     if not OWNER_ID:
         OWNER_ID = (await client.application_info()).owner.id
+    ses_yukle()
     await tree.sync()
 
 

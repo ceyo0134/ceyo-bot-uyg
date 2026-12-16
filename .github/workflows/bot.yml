@@ -35,6 +35,12 @@ jobs:
           for n in $(seq 30); do curl -sf http://127.0.0.1:11434 >/dev/null && break; sleep 2; done
           docker exec ollama ollama pull aya-expanse:8b >/tmp/o.log 2>&1 || hata indirme
           curl -sf http://127.0.0.1:11434/api/generate -d '{"model":"aya-expanse:8b","prompt":"Selam","stream":false,"options":{"num_predict":10}}' >/tmp/o.log 2>&1 || hata model
+      - name: Ses surelerini geri yukle
+        uses: actions/cache/restore@v4
+        with:
+          path: ses_durumu.json
+          key: ses-durumu-${{ github.run_id }}
+          restore-keys: ses-durumu-
       - name: Botu calistir
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
@@ -50,6 +56,12 @@ jobs:
             timeout $parca python bot.py || true
             if [ $((son - SECONDS)) -gt 10 ]; then sleep 10; else break; fi
           done
+      - name: Ses surelerini kaydet
+        if: ${{ always() && hashFiles('ses_durumu.json') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ses_durumu.json
+          key: ses-durumu-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Yeniden baslat (dongu)
         if: ${{ !cancelled() }}
         env:
