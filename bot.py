@@ -567,6 +567,7 @@ _DETAY = {}  # mesaj id -> 'tam x / parca y' (hata ayiklama)
 _resim_filtre = None  # None: yüklenmedi, False: yüklenemedi
 
 
+RESIM_MODEL2_PAYI = 0.1  # model2 skoruna eklenir: model2 >= 0.7 ise silinir
 RESIM_FILTRE_MODEL2 = "AdamCodd/vit-base-nsfw-detector"  # cizim/anime de gordu; ikinci gorus
 _resim_filtre2 = None  # None/False: yok ya da yuklenemedi -> tek model
 
@@ -596,7 +597,8 @@ def _nsfw_puani(sonuc):
 
 
 def _resim_skoru(veri):
-    """İki modelden de 'müstehcen' çıkarsa skor yüksek sayılır (küçük olanı alınır): tek modelin yanlış alarmı silmez.
+    """İki modelden biri müstehcen derse silinir: model1 gerçek fotoğraflarda, model2 çizim/anime/çizgi filmde iyi.
+    Model2 çizimleri 0.7-0.8 civarı puanlıyor, bu yüzden skoruna payı eklenir (0.7 -> eşik 0.8).
     İkinci model yüklenemediyse sadece birincisi kullanılır."""
     import io
     from PIL import Image
@@ -606,7 +608,7 @@ def _resim_skoru(veri):
     if not _resim_filtre2:
         return a, a, -1.0
     b = _nsfw_puani(_resim_filtre2(im, top_k=2))
-    return min(a, b), a, b
+    return max(a, b + RESIM_MODEL2_PAYI), a, b
 
 
 async def resim_nsfw_skoru(m):
