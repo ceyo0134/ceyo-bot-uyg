@@ -479,6 +479,11 @@ DOTLU_KELIMELER = ["sik", "sikim", "sikik", "sikiş", "sikis", "sikiyim", "sikti
                    "sikmiş", "sikmis", "göt", "piç"]
 DOTLU = re.compile(r"(?<![a-zçğıöşü])(?:" + "|".join(_esnek(k) for k in DOTLU_KELIMELER)
                    + r")(?![a-zçğıöşü])")
+# Porno kelimeleri ve site adlari: uzunluk kuralindan bagimsiz, kelimenin devami olsa da yakalar (pornoo, pornhubdan)
+PORNO_KELIMELER = ["porn", "porno", "pornhub", "xvideos", "xvideo", "xnxx", "xhamster", "redtube", "youporn",
+                   "brazzers", "spankbang", "eporner", "xtube", "tube8", "hentai", "nhentai", "rule34",
+                   "motherless", "chaturbate", "bongacams", "livejasmin", "stripchat", "onlyfans"]
+PORNO = re.compile(r"(?<![a-z])(?:" + "|".join(_esnek(k) for k in PORNO_KELIMELER) + r")|(?<![a-z])xxx+(?![a-z])")
 SERBEST_UZUNLUK = 4  # bu kadar harf ve altı küfür kısaltmaları (amk, aq, skrm, sktr...) serbest
 
 
@@ -499,7 +504,8 @@ def kufur_mu(metin):
         return False
     a = metin.translate(_TR).lower().translate(_LEET)
     b = metin.replace("İ", "i").lower().translate(_LEET)
-    return (any(_harf_sayisi(a, m) > SERBEST_UZUNLUK for m in KUFUR.finditer(a))
+    return (bool(PORNO.search(a))
+            or any(_harf_sayisi(a, m) > SERBEST_UZUNLUK for m in KUFUR.finditer(a))
             or any(_harf_sayisi(b, m) > SERBEST_UZUNLUK for m in DOTLU.finditer(b)))
 
 
