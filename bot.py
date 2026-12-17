@@ -678,32 +678,39 @@ async def kufur_tepki(m):
 
 
 async def resim_tepki(m, skor):
-    """Müstehcen resim: mesajı sil, RESIM_MUTE_DK dakika mute, yönetici kanalına haber ver (resmi tekrar atmaz)."""
+    """Müstehcen resim: mesajı sil. 1. ve 2. seferde uyarı, 3.'de (ve her 3.'de) RESIM_MUTE_DK dk mute. Yönetici kanalına sadece mute'ta yazar."""
     adlar = ", ".join(a.filename for a in m.attachments)[:200]
     try:
         await m.delete()
     except Exception as e:
         print("silme hatasi:", type(e).__name__)
+    anahtar = f"resim:{m.guild.id}:{m.author.id}"
+    n = AYAR["kufur_uyari"].get(anahtar, 0) + 1
+    AYAR["kufur_uyari"][anahtar] = n
+    ayar_kaydet_gec()
+    mute_sirasi = n % UYARI_SAYISI == 0
     susturuldu = False
-    try:
-        await m.author.timeout(datetime.timedelta(minutes=RESIM_MUTE_DK), reason="Müstehcen resim")
-        susturuldu = True
-    except Exception as e:
-        print("mute hatasi:", type(e).__name__)
-    yazi = f"{m.author.mention} uygunsuz resim gönderdin, mesajın silindi."
+    if mute_sirasi:
+        try:
+            await m.author.timeout(datetime.timedelta(minutes=RESIM_MUTE_DK), reason="Müstehcen resim")
+            susturuldu = True
+        except Exception as e:
+            print("mute hatasi:", type(e).__name__)
+    yazi = f"{m.author.mention} uygunsuz resim gönderdin, mesajın silindi. ⚠️ Uyarı {n % UYARI_SAYISI or UYARI_SAYISI}/{UYARI_SAYISI}"
     if susturuldu:
-        yazi += f" {RESIM_MUTE_DK} dakika susturuldun 🔇"
+        yazi += f" - {RESIM_MUTE_DK} dakika susturuldun 🔇"
     try:
         await m.channel.send(yazi, allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=15)
     except Exception as e:
         print("uyari hatasi:", type(e).__name__)
-    try:
-        ch = await kayit_kanali(m.guild)
-        durum = (f"🔇 {m.author.mention} ({m.author}) müstehcen resimden **{RESIM_MUTE_DK} dakika susturuldu**."
-                 if susturuldu else f"⚠️ {m.author.mention} ({m.author}) müstehcen resim attı ama **susturamadım**.")
-        await ch.send(f"{durum}\nKanal: {m.channel.mention}\nDosya: {adlar}\nSkor: {skor:.2f}", allowed_mentions=YOK)
-    except Exception as e:
-        print("kayit kanali hatasi:", type(e).__name__)
+    if mute_sirasi:
+        try:
+            ch = await kayit_kanali(m.guild)
+            durum = (f"🔇 {m.author.mention} ({m.author}) müstehcen resimden **{RESIM_MUTE_DK} dakika susturuldu**."
+                     if susturuldu else f"⚠️ {m.author.mention} ({m.author}) müstehcen resim attı ama **susturamadım** (yetkisi benden yüksek olabilir).")
+            await ch.send(f"{durum}\nKanal: {m.channel.mention}\nDosya: {adlar}\nSkor: {skor:.2f}", allowed_mentions=YOK)
+        except Exception as e:
+            print("kayit kanali hatasi:", type(e).__name__)
 
 
 # ================= MODERASYON KOMUTLARI (sadece ceyo0134_yt) =================
@@ -771,7 +778,8 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
         ozet = "✅ Resim filtresi " + ("açıldı." if AYAR["resim_filtre"] else "kapatıldı.") + "\n"
     elif v == "uyari_sifirla":
         AYAR["kufur_uyari"].pop(f"{i.guild_id}:{kisi.id}", None)
-        ozet = f"✅ {kisi.mention} küfür uyarıları sıfırlandı.\n"
+        AYAR["kufur_uyari"].pop(f"resim:{i.guild_id}:{kisi.id}", None)
+        ozet = f"✅ {kisi.mention} küfür ve resim uyarıları sıfırlandı.\n"
     elif v == "kayit_ac":
         try:
             ch = await kayit_kanali(i.guild)
