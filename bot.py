@@ -569,7 +569,7 @@ def resim_filtre_yukle():
         print("resim filtresi hazir")
     except Exception as e:
         _resim_filtre = False
-        print("resim filtresi yuklenemedi:", type(e).__name__)
+        print("resim filtresi yuklenemedi:", type(e).__name__, str(e)[:300])
 
 
 def _resim_skoru(veri):
@@ -1032,8 +1032,7 @@ async def setup_hook():
     if not OWNER_ID:
         OWNER_ID = (await client.application_info()).owner.id
     await tree.sync()
-    asyncio.get_running_loop().run_in_executor(None, filtre_yukle)
-    asyncio.get_running_loop().run_in_executor(None, resim_filtre_yukle)
+    asyncio.get_running_loop().run_in_executor(None, lambda: (filtre_yukle(), resim_filtre_yukle()))  # sirayla: ayni anda import yarisi olmasin
 
 
 try:
