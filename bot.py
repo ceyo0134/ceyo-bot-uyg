@@ -563,13 +563,16 @@ def kufur_serbest(u):
 RESIM_FILTRE_MODEL = "Falconsai/nsfw_image_detection"
 RESIM_ESIK = 0.8  # bu güvenle "müstehcen" derse silinir
 RESIM_MUTE_DK = 10
-RESIM_PARCA_ESIK = 0.97  # parcalar (ekran goruntusu icindeki kucuk resim) icin daha siki esik
 _DETAY = {}  # mesaj id -> 'tam x / parca y' (hata ayiklama)
 _resim_filtre = None  # None: yüklenmedi, False: yüklenemedi
 
 
+RESIM_FILTRE_MODEL2 = "AdamCodd/vit-base-nsfw-detector"  # cizim/anime de gordu; ikinci gorus
+_resim_filtre2 = None  # None/False: yok ya da yuklenemedi -> tek model
+
+
 def resim_filtre_yukle():
-    global _resim_filtre
+    global _resim_filtre, _resim_filtre2
     try:
         import torch
         from transformers import pipeline
@@ -579,28 +582,31 @@ def resim_filtre_yukle():
     except Exception as e:
         _resim_filtre = False
         print("resim filtresi yuklenemedi:", type(e).__name__, str(e)[:300])
+        return
+    try:
+        _resim_filtre2 = pipeline("image-classification", model=RESIM_FILTRE_MODEL2)
+        print("resim filtresi 2 hazir")
+    except Exception as e:
+        _resim_filtre2 = False
+        print("resim filtresi 2 yuklenemedi:", type(e).__name__, str(e)[:300])
+
+
+def _nsfw_puani(sonuc):
+    return {d["label"].lower(): d["score"] for d in sonuc}.get("nsfw", 0.0)
 
 
 def _resim_skoru(veri):
-    """Tüm resim + parçalar (2x2, 3x3): ekran görüntüsü içindeki küçük resimler de yakalansın.
-    Parçalar daha sıkı eşikle (0.97) sayılır ki yanlış alarm artmasın."""
+    """İki modelden de 'müstehcen' çıkarsa skor yüksek sayılır (küçük olanı alınır): tek modelin yanlış alarmı silmez.
+    İkinci model yüklenemediyse sadece birincisi kullanılır."""
     import io
     from PIL import Image
     im = Image.open(io.BytesIO(veri)).convert("RGB")  # gif ise ilk kare
     im.thumbnail((896, 896))
-    w, h = im.size
-    parcalar = []
-    if min(w, h) >= 300:
-        for n in (2, 3):
-            for r in range(n):
-                for c in range(n):
-                    parcalar.append(im.crop((c * w // n, r * h // n, (c + 1) * w // n, (r + 1) * h // n)))
-    tum = im.copy()
-    tum.thumbnail((448, 448))
-    sonuc = _resim_filtre([tum] + parcalar, top_k=2, batch_size=8)
-    skorlar = [{d["label"]: d["score"] for d in r}.get("nsfw", 0.0) for r in sonuc]
-    tam, parca = skorlar[0], max(skorlar[1:], default=0.0)
-    return max(tam, parca if parca >= RESIM_PARCA_ESIK else 0.0), tam, parca
+    a = _nsfw_puani(_resim_filtre(im, top_k=2))
+    if not _resim_filtre2:
+        return a, a, -1.0
+    b = _nsfw_puani(_resim_filtre2(im, top_k=2))
+    return min(a, b), a, b
 
 
 async def resim_nsfw_skoru(m):
@@ -617,9 +623,9 @@ async def resim_nsfw_skoru(m):
         if (a.content_type or "").split(";")[0] not in RESIM_TURLERI + ("image/gif",) or a.size > 10_000_000:
             continue
         try:
-            sk, tam, parca = await asyncio.to_thread(_resim_skoru, await a.read())
+            sk, m1, m2 = await asyncio.to_thread(_resim_skoru, await a.read())
             if sk >= en:
-                _DETAY[m.id] = f"tam resim {tam:.2f} / parça {parca:.2f}"
+                _DETAY[m.id] = f"model1 {m1:.2f} / model2 " + (f"{m2:.2f}" if m2 >= 0 else "yok")
             en = max(en, sk)
         except Exception as e:
             print("resim filtre hatasi:", type(e).__name__)

@@ -34,6 +34,7 @@ jobs:
           pip install transformers pillow
           python -c "from transformers import pipeline; pipeline('text-classification', model='atasoglu/turkish-base-bert-uncased-offenseval2020_tr')"
           python -c "from transformers import pipeline; pipeline('image-classification', model='Falconsai/nsfw_image_detection')"
+          python -c "from transformers import pipeline; pipeline('image-classification', model='AdamCodd/vit-base-nsfw-detector')"
       - name: Modeli hazirla
         if: ${{ hashFiles('sustur') == '' }}
         timeout-minutes: 12
