@@ -113,7 +113,7 @@ CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün e
             "Patron belli: ceyo0134.", "Beni hayata geçiren ceyo0134."]
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
-KOMUT_CEVABI = (f"Komutlarım: /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
+KOMUT_CEVABI = (f"Komutlarım: /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
                 f"/uyari-sifirla, /yavaslat, /kilitle, /kilit-ac, /rol-ver, /rol-al, /nick, /bilgi. "
                 f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum.")
 
@@ -598,9 +598,9 @@ MUTE_DK = 2  # her 3. küfürde bu kadar dakika susturulur
 UYARI_SAYISI = 3
 
 
-async def kayit_kanali(g):
-    """Mute kayıt kanalı: sadece yöneticiler/moderatörler görür. Yoksa botun kendisi açar."""
-    kid = AYAR["kanal"].get(str(g.id))
+async def yonetici_kanali(g, ad, anahtar, konu):
+    """Sadece yöneticiler/moderatörler (ve yapımcı) görebilen kanal. Yoksa botun kendisi açar."""
+    kid = AYAR["kanal"].get(anahtar)
     ch = g.get_channel(kid) if kid else None
     if ch:
         return ch
@@ -612,16 +612,24 @@ async def kayit_kanali(g):
             continue
         if (p.administrator or p.manage_guild or p.moderate_members or p.manage_messages
                 or p.kick_members or p.ban_members):
-            ow[r] = discord.PermissionOverwrite(view_channel=True, read_message_history=True)
+            ow[r] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
     sahip = g.get_member(OWNER_ID) if OWNER_ID else None
     if sahip:
-        ow[sahip] = discord.PermissionOverwrite(view_channel=True, read_message_history=True)
-    ch = await g.create_text_channel(
-        "mute-kayitlari", overwrites=ow, reason="Küfür mute kayıtları (sadece yöneticiler görür)",
-        topic="Küfürden susturulanlar burada görünür. Sadece yöneticiler görebilir.")
-    AYAR["kanal"][str(g.id)] = ch.id
+        ow[sahip] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
+    ch = await g.create_text_channel(ad, overwrites=ow, topic=konu, reason=konu)
+    AYAR["kanal"][anahtar] = ch.id
     await ayar_kaydet()
     return ch
+
+
+async def kayit_kanali(g):
+    return await yonetici_kanali(g, "mute-kayitlari", str(g.id),
+                                 "Küfürden susturulanlar burada görünür. Sadece yöneticiler görebilir.")
+
+
+async def test_kanali(g):
+    return await yonetici_kanali(g, "bot-test", f"test:{g.id}",
+                                 "Bot testi: sadece yöneticiler görebilir ve yazabilir.")
 
 
 async def kufur_tepki(m):
@@ -974,6 +982,16 @@ async def bilgi(i: discord.Interaction, uye: discord.Member):
         f"**{uye}** ({uye.id})\nHesap: {discord.utils.format_dt(uye.created_at, 'D')}\n"
         f"Katıldı: {katildi}\nRoller: {roller}\nUyarı: {len(UYARILAR.get((i.guild_id, uye.id), []))}",
         ephemeral=True, allowed_mentions=YOK)
+
+
+@mod("bot-test", "Sadece yöneticilerin görebildiği bot test kanalını açar / gösterir")
+async def bot_test(i: discord.Interaction):
+    await i.response.defer(ephemeral=True)
+    try:
+        ch = await test_kanali(i.guild)
+    except Exception as e:
+        return await i.followup.send(f"❌ Kanal açılamadı ({type(e).__name__}). Botta Kanalları Yönet izni var mı?", ephemeral=True)
+    await i.followup.send(f"✅ Test kanalı: {ch.mention} (sadece yöneticiler görebilir)", ephemeral=True)
 
 
 @mod("yardim", "Komut listesi")
