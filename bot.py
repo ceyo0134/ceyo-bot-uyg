@@ -18,7 +18,7 @@ import base64
 import json
 
 AYAR_DOSYA = "ayarlar.json"
-AYAR = {"kisi": [], "rol": [], "model": True,  # kisi/rol: küfür serbest olanların id'leri
+AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True,  # kisi/rol: küfür serbest olanların id'leri
         "kufur_uyari": {},  # "sunucu:kisi" -> küfür uyarı sayısı
         "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
@@ -535,8 +535,9 @@ async def model_kufur_mu(metin):
 
 def kufur_serbest(u):
     """Küfür serbest olan: yapımcı, izin verilen kişiler ve roller."""
-    return (yetkili(u) or u.id in AYAR["kisi"]
-            or any(r.id in AYAR["rol"] for r in getattr(u, "roles", ())))
+    if yetkili(u):  # yapımcı: ayardan kapatılırsa o da filtreye takılır
+        return AYAR["yapimci_serbest"]
+    return u.id in AYAR["kisi"] or any(r.id in AYAR["rol"] for r in getattr(u, "roles", ()))
 
 
 MUTE_DK = 2  # her 3. küfürde bu kadar dakika susturulur
@@ -637,6 +638,8 @@ def mod(ad, aciklama, **opis):
     app_commands.Choice(name="Rolün küfür iznini kaldır", value="rol_al"),
     app_commands.Choice(name="Yapay zeka filtresini aç", value="model_ac"),
     app_commands.Choice(name="Yapay zeka filtresini kapat", value="model_kapat"),
+    app_commands.Choice(name="Kendi küfür iznimi kapat (bana da uygulansın)", value="ben_kapat"),
+    app_commands.Choice(name="Kendi küfür iznimi aç", value="ben_ac"),
     app_commands.Choice(name="Kişinin küfür uyarılarını sıfırla", value="uyari_sifirla"),
     app_commands.Choice(name="Mute kayıt kanalını aç", value="kayit_ac"),
     app_commands.Choice(name="Ayarları göster", value="liste")])
@@ -657,6 +660,10 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
         if v.endswith("al") and hedef.id in liste:
             liste.remove(hedef.id)
         ozet = (f"✅ {hedef.mention} artık küfür " + ("edebilir." if v.endswith("ver") else "edemez.") + "\n")
+    elif v in ("ben_ac", "ben_kapat"):
+        AYAR["yapimci_serbest"] = v == "ben_ac"
+        ozet = ("✅ Artık sen de küfür edebilirsin (filtre sana uygulanmaz).\n" if AYAR["yapimci_serbest"]
+                else "✅ Artık filtre sana da uygulanıyor: silinir, uyarı alırsın, 3. küfürde mute yersin.\n")
     elif v == "uyari_sifirla":
         AYAR["kufur_uyari"].pop(f"{i.guild_id}:{kisi.id}", None)
         ozet = f"✅ {kisi.mention} küfür uyarıları sıfırlandı.\n"
@@ -682,7 +689,7 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
         f"Kural: her küfürde uyarı; {UYARI_SAYISI}. küfürde (ve her {UYARI_SAYISI}'te bir) {MUTE_DK} dk mute.\n"
         f"Mute kayıt kanalı: {('<#%s>' % AYAR['kanal'].get(str(i.guild_id))) if AYAR['kanal'].get(str(i.guild_id)) else 'henüz açılmadı'}\n"
         f"Kural: {SERBEST_UZUNLUK} harf ve altı kısaltmalar serbest, daha uzun küfürler silinir. "
-        f"Sen (yapımcı) her zaman serbestsin.", ephemeral=True, allowed_mentions=YOK)
+        f"Yapımcı (sen): {'serbest' if AYAR['yapimci_serbest'] else 'filtreye tabi'}.", ephemeral=True, allowed_mentions=YOK)
 
 
 @tree.error
