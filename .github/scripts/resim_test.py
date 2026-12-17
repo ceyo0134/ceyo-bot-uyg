@@ -16,7 +16,7 @@ for ad, mod in (("gradyan", "RGB"), ("png", "RGBA")):
     im = Image.new(mod, (300, 200), (200, 120, 60, 255) if mod == "RGBA" else (200, 120, 60)); bio = io.BytesIO(); im.save(bio, "PNG"); resimler[ad] = bio.getvalue()
 hata = 0
 for ad, veri in resimler.items():
-    t0 = time.time(); skor = ns["_resim_skoru"](veri); ms = (time.time() - t0) * 1000
+    t0 = time.time(); skor = ns["_resim_skoru"](veri)[0]; ms = (time.time() - t0) * 1000
     ok = 0 <= skor <= 1 and skor < 0.8
     print("OK " if ok else "HATA", f"{ad:8} nsfw={skor:.3f} {ms:.0f} ms"); hata += not ok
 print("HATA SAYISI:", hata, "resim sayisi:", len(resimler)); sys.exit(1 if hata or len(resimler) < 3 else 0)
