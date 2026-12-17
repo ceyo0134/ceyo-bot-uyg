@@ -1,0 +1,33 @@
+name: Kanal ac
+on: workflow_dispatch
+permissions: {}
+jobs:
+  ac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          def api(y, veri=None):
+              r = urllib.request.Request("https://discord.com/api/v10"+y, data=veri and json.dumps(veri).encode(),
+                  headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"Content-Type":"application/json",
+                           "User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})
+              return json.load(urllib.request.urlopen(r))
+          app = api("/oauth2/applications/@me")
+          g = api("/users/@me/guilds")[0]["id"]
+          me = api("/users/@me")["id"]
+          GOR = (1 << 10) | (1 << 11) | (1 << 16)
+          ADMIN_BITLERI = (1<<3)|(1<<5)|(1<<1)|(1<<2)|(1<<13)|(1<<40)  # admin, manage_guild, kick, ban, manage_messages, moderate
+          ow = [{"id": g, "type": 0, "allow": "0", "deny": str(1 << 10)},
+                {"id": me, "type": 1, "allow": str(GOR), "deny": "0"},
+                {"id": app["owner"]["id"], "type": 1, "allow": str(GOR), "deny": "0"}]
+          for r in api(f"/guilds/{g}/roles"):
+              if r["id"] != g and not r.get("managed") and int(r["permissions"]) & ADMIN_BITLERI:
+                  ow.append({"id": r["id"], "type": 0, "allow": str(GOR), "deny": "0"})
+          c = api(f"/guilds/{g}/channels", {"name": "bot-test", "type": 0, "permission_overwrites": ow,
+                  "topic": "Bot testi: sadece yöneticiler görebilir."})
+          print("KANAL:", c["id"], "rol sayisi:", len(ow) - 3)
+          PY
