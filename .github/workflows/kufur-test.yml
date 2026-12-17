@@ -11,5 +11,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install transformers
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install transformers pillow
       - run: python .github/scripts/kufur_test.py 2>&1 | grep -v -E "Warning|warn"
+      - run: python .github/scripts/resim_test.py 2>&1 | grep -v -E "Warning|warn"

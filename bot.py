@@ -18,7 +18,7 @@ import base64
 import json
 
 AYAR_DOSYA = "ayarlar.json"
-AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True,  # kisi/rol: küfür serbest olanların id'leri
+AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_filtre": True,  # kisi/rol: küfür serbest olanların id'leri
         "kufur_uyari": {},  # "sunucu:kisi" -> küfür uyarı sayısı
         "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
@@ -399,8 +399,13 @@ async def on_message(m):
             owner = await client.fetch_user(OWNER_ID)
             await owner.send(f"📩 {m.author.id} {m.author.name}\n{m.content[:1800]}", allowed_mentions=YOK)
         return
-    if not kufur_serbest(m.author) and (kufur_mu(m.content) or await model_kufur_mu(m.content)):
+    serbest = kufur_serbest(m.author)
+    if not serbest and (kufur_mu(m.content) or await model_kufur_mu(m.content)):
         return await kufur_tepki(m)
+    if not serbest and m.attachments:
+        skor = await resim_nsfw_skoru(m)
+        if skor >= RESIM_ESIK:
+            return await resim_tepki(m, skor)
     if not etiketlendi(m):
         return
     if os.path.exists("sustur"):  # manuel mod: sadece "yazıyor" gösterir, cevap elle gönderilir
@@ -540,6 +545,55 @@ def kufur_serbest(u):
     return u.id in AYAR["kisi"] or any(r.id in AYAR["rol"] for r in getattr(u, "roles", ()))
 
 
+# ---- Resim filtresi: sadece müstehcen (+18) resimleri siler. Resimdeki yazı/küfür/mizah serbest ----
+RESIM_FILTRE_MODEL = "Falconsai/nsfw_image_detection"
+RESIM_ESIK = 0.8  # bu güvenle "müstehcen" derse silinir
+RESIM_MUTE_DK = 10
+_resim_filtre = None  # None: yüklenmedi, False: yüklenemedi
+
+
+def resim_filtre_yukle():
+    global _resim_filtre
+    try:
+        import torch
+        from transformers import pipeline
+        torch.set_num_threads(1)
+        _resim_filtre = pipeline("image-classification", model=RESIM_FILTRE_MODEL)
+        print("resim filtresi hazir")
+    except Exception as e:
+        _resim_filtre = False
+        print("resim filtresi yuklenemedi:", type(e).__name__)
+
+
+def _resim_skoru(veri):
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(veri)).convert("RGB")  # gif ise ilk kare
+    im.thumbnail((448, 448))
+    sonuc = _resim_filtre(im, top_k=2)
+    return {d["label"]: d["score"] for d in sonuc}.get("nsfw", 0.0)
+
+
+async def resim_nsfw_skoru(m):
+    """Mesajdaki resim eklerinin en yüksek 'müstehcen' skoru. Resim yoksa ya da filtre kapalıysa 0."""
+    if not AYAR["resim_filtre"] or not _resim_filtre:
+        return 0.0
+    try:
+        if m.channel.is_nsfw():  # yaş sınırlı kanalda filtre yok
+            return 0.0
+    except Exception:
+        pass
+    en = 0.0
+    for a in m.attachments[:4]:
+        if (a.content_type or "").split(";")[0] not in RESIM_TURLERI + ("image/gif",) or a.size > 10_000_000:
+            continue
+        try:
+            en = max(en, await asyncio.to_thread(_resim_skoru, await a.read()))
+        except Exception as e:
+            print("resim filtre hatasi:", type(e).__name__)
+    return en
+
+
 MUTE_DK = 2  # her 3. küfürde bu kadar dakika susturulur
 UYARI_SAYISI = 3
 
@@ -608,6 +662,35 @@ async def kufur_tepki(m):
             print("kayit kanali hatasi:", type(e).__name__)
 
 
+async def resim_tepki(m, skor):
+    """Müstehcen resim: mesajı sil, RESIM_MUTE_DK dakika mute, yönetici kanalına haber ver (resmi tekrar atmaz)."""
+    adlar = ", ".join(a.filename for a in m.attachments)[:200]
+    try:
+        await m.delete()
+    except Exception as e:
+        print("silme hatasi:", type(e).__name__)
+    susturuldu = False
+    try:
+        await m.author.timeout(datetime.timedelta(minutes=RESIM_MUTE_DK), reason="Müstehcen resim")
+        susturuldu = True
+    except Exception as e:
+        print("mute hatasi:", type(e).__name__)
+    yazi = f"{m.author.mention} uygunsuz resim gönderdin, mesajın silindi."
+    if susturuldu:
+        yazi += f" {RESIM_MUTE_DK} dakika susturuldun 🔇"
+    try:
+        await m.channel.send(yazi, allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=15)
+    except Exception as e:
+        print("uyari hatasi:", type(e).__name__)
+    try:
+        ch = await kayit_kanali(m.guild)
+        durum = (f"🔇 {m.author.mention} ({m.author}) müstehcen resimden **{RESIM_MUTE_DK} dakika susturuldu**."
+                 if susturuldu else f"⚠️ {m.author.mention} ({m.author}) müstehcen resim attı ama **susturamadım**.")
+        await ch.send(f"{durum}\nKanal: {m.channel.mention}\nDosya: {adlar}\nSkor: {skor:.2f}", allowed_mentions=YOK)
+    except Exception as e:
+        print("kayit kanali hatasi:", type(e).__name__)
+
+
 # ================= MODERASYON KOMUTLARI (sadece ceyo0134_yt) =================
 GOREVLER = set()
 PLAN = set()
@@ -638,6 +721,8 @@ def mod(ad, aciklama, **opis):
     app_commands.Choice(name="Rolün küfür iznini kaldır", value="rol_al"),
     app_commands.Choice(name="Yapay zeka filtresini aç", value="model_ac"),
     app_commands.Choice(name="Yapay zeka filtresini kapat", value="model_kapat"),
+    app_commands.Choice(name="Resim filtresini aç", value="resim_ac"),
+    app_commands.Choice(name="Resim filtresini kapat", value="resim_kapat"),
     app_commands.Choice(name="Kendi küfür iznimi kapat (bana da uygulansın)", value="ben_kapat"),
     app_commands.Choice(name="Kendi küfür iznimi aç", value="ben_ac"),
     app_commands.Choice(name="Kişinin küfür uyarılarını sıfırla", value="uyari_sifirla"),
@@ -666,6 +751,9 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
         AYAR["yapimci_serbest"] = v == "ben_ac"
         ozet = ("✅ Artık sen de küfür edebilirsin (filtre sana uygulanmaz).\n" if AYAR["yapimci_serbest"]
                 else "✅ Artık filtre sana da uygulanıyor: silinir, uyarı alırsın, 3. küfürde mute yersin.\n")
+    elif v in ("resim_ac", "resim_kapat"):
+        AYAR["resim_filtre"] = v == "resim_ac"
+        ozet = "✅ Resim filtresi " + ("açıldı." if AYAR["resim_filtre"] else "kapatıldı.") + "\n"
     elif v == "uyari_sifirla":
         AYAR["kufur_uyari"].pop(f"{i.guild_id}:{kisi.id}", None)
         ozet = f"✅ {kisi.mention} küfür uyarıları sıfırlandı.\n"
@@ -688,6 +776,9 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
     await i.followup.send(
         f"{ozet}**Küfür ayarları**\nSerbest kişiler: {kisiler}\nSerbest roller: {roller}\n"
         f"Yapay zeka filtresi: {'açık' if AYAR['model'] else 'kapalı'} ({durum})\n"
+        f"Resim filtresi: {'açık' if AYAR['resim_filtre'] else 'kapalı'} "
+        f"({'hazır' if _resim_filtre else ('yüklenemedi' if _resim_filtre is False else 'yükleniyor')}) "
+        f"- müstehcen resim: silinir + {RESIM_MUTE_DK} dk mute, resimdeki yazı serbest\n"
         f"Uyarı: her küfürde uyarı; {UYARI_SAYISI}. küfürde (ve her {UYARI_SAYISI}'te bir) {MUTE_DK} dk mute.\n"
         f"Mute kayıt kanalı: {('<#%s>' % AYAR['kanal'].get(str(i.guild_id))) if AYAR['kanal'].get(str(i.guild_id)) else 'henüz açılmadı'}\n"
         f"Kural: {SERBEST_UZUNLUK} harf ve altı kısaltmalar serbest, daha uzun küfürler silinir. "
@@ -917,6 +1008,7 @@ async def setup_hook():
         OWNER_ID = (await client.application_info()).owner.id
     await tree.sync()
     asyncio.get_running_loop().run_in_executor(None, filtre_yukle)
+    asyncio.get_running_loop().run_in_executor(None, resim_filtre_yukle)
 
 
 try:
