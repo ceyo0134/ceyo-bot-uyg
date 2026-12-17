@@ -404,6 +404,13 @@ async def on_message(m):
         return await kufur_tepki(m)
     if m.attachments:  # resim filtresi herkese uygulanir (yapimci dahil)
         skor = await resim_nsfw_skoru(m)
+        if getattr(m.channel, "name", "") == "bot-test":  # test kanalinda skoru goster
+            try:
+                durum = ("filtre YUKLENEMEDI" if _resim_filtre is False else "filtre henuz yuklenmedi" if _resim_filtre is None
+                         else "filtre kapali" if not AYAR["resim_filtre"] else f"müstehcen skoru: {skor:.3f} (eşik {RESIM_ESIK})")
+                await m.reply(f"🔍 {durum}", mention_author=False)
+            except Exception:
+                pass
         if skor >= RESIM_ESIK:
             return await resim_tepki(m, skor)
     if not etiketlendi(m):
