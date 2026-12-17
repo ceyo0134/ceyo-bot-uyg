@@ -1,0 +1,19 @@
+name: Komutlar
+on: workflow_dispatch
+permissions: {}
+jobs:
+  liste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          def api(y):
+              return json.load(urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y,
+                  headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})))
+          app = api("/oauth2/applications/@me")["id"]
+          print("KOMUTLAR:", " ".join(sorted(c["name"] for c in api(f"/applications/{app}/commands"))))
+          PY
