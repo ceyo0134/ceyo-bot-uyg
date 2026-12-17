@@ -251,11 +251,54 @@ YOK = discord.AllowedMentions.none()
 BEKLEYEN = {}  # kanal id -> "yazıyor" mesajı
 
 
-async def cevapla(m, metin):
+RESIM_MODEL = "gemma3:4b"
+RESIM_TURLERI = ("image/jpeg", "image/png", "image/webp")  # gif/video alınmaz
+RESIM_LIMIT = 8_000_000  # bayt
+
+
+def resim_bul(m):
+    """Mesajdaki (ya da yanıtladığı mesajdaki) ilk uygun resim eki. Yoksa None."""
+    mesajlar = [m]
+    ref = m.reference.resolved if m.reference else None
+    if isinstance(ref, discord.Message):
+        mesajlar.append(ref)
+    for x in mesajlar:
+        for a in x.attachments:
+            if (a.content_type or "").split(";")[0] in RESIM_TURLERI and a.size <= RESIM_LIMIT:
+                return a
+    return None
+
+
+async def resim_anlat(ek):
+    """Resmi Gemma'ya gösterir, İngilizce açıklamasını döndürür. Sohbet modelini etkilemez."""
+    import base64
+    veri = await ek.read()
+    istek = {"model": RESIM_MODEL, "stream": False, "keep_alive": "5m",
+             "options": {"num_predict": 220, "temperature": 0.2, "num_ctx": 2048},
+             "messages": [{"role": "user",
+                           "content": "Describe this image factually in English: main subjects, people, objects, "
+                                      "colors, setting, any visible text. Do not guess names of real people.",
+                           "images": [base64.b64encode(veri).decode()]}]}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=420)) as s:
+        async with s.post("http://127.0.0.1:11434/api/chat", json=istek) as r:
+            r.raise_for_status()
+            return (await r.json())["message"]["content"].strip()[:1200]
+
+
+async def cevapla(m, metin, resim=None):
     gecmis = await gecmis_al(m)
     durum = await m.reply(BEKLE, allowed_mentions=YOK)
     async with m.channel.typing():
         try:
+            if resim:
+                try:
+                    acik = await resim_anlat(resim)
+                    metin = (f"{metin}\n[Mesajla birlikte bir resim geldi. Resmin otomatik açıklaması (İngilizce): "
+                             f"{acik}\nBu resmi kendin görmüşsün gibi, açıklamaya sadık kalarak Türkçe cevap ver.]")
+                except Exception as e:
+                    print("resim hatasi:", type(e).__name__)
+                    return await durum.edit(content="Resmi şu an çözemedim, bir daha dener misin?",
+                                            allowed_mentions=YOK)
             cevap = await sor(m.author.display_name, metin, gecmis)
         except Exception as e:
             print("model hatasi:", type(e).__name__)
@@ -303,6 +346,9 @@ async def on_message(m):
             BEKLEYEN[m.channel.id] = await m.reply(BEKLE, allowed_mentions=YOK)
         return
     metin = temizle(m.content)
+    resim = resim_bul(m)
+    if not metin and resim:
+        metin = "Bu resimde ne var, bir bak."
     if not metin:
         if m.attachments or m.stickers or MEDYA.search(m.content):
             return  # sadece video/ses/resim varsa bota gitmez, cevap da yok
@@ -313,14 +359,14 @@ async def on_message(m):
         if kilit.locked():
             await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
         async with kilit:  # reddedilmez, sıradaki ilk o
-            await cevapla(m, metin)
+            await cevapla(m, metin, resim)
         return
     if kilit.locked():
         await m.reply(MESGUL, allowed_mentions=YOK, delete_after=15)
         return  # yazarken gelenler alınmaz
     async with kilit:
         try:
-            await cevapla(m, metin)
+            await cevapla(m, metin, resim)
         finally:
             await asyncio.sleep(2)
 
