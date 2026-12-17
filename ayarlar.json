@@ -3,6 +3,8 @@
  "rol": [],
  "model": true,
  "yapimci_serbest": false,
- "kufur_uyari": {},
+ "kufur_uyari": {
+  "1579611805553131700:1460010050662830306": 1
+ },
  "kanal": {}
 }
