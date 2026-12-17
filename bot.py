@@ -14,6 +14,52 @@ from dotenv import load_dotenv
 load_dotenv()
 OWNER_ID = int(os.environ.get("OWNER_ID") or 0)
 
+import base64
+import json
+
+AYAR_DOSYA = "ayarlar.json"
+AYAR = {"kisi": [], "rol": [], "model": True}  # kisi/rol: küfür serbest olanların id'leri
+AYAR_KILIT = asyncio.Lock()
+
+
+def ayar_yukle():
+    try:
+        with open(AYAR_DOSYA, encoding="utf-8") as f:
+            AYAR.update({k: v for k, v in json.load(f).items() if k in AYAR})
+    except (OSError, ValueError):
+        pass
+
+
+async def ayar_kaydet():
+    """Ayarı dosyaya yazar ve repoya işler; bot yeniden başlasa da ayarlar kaybolmaz."""
+    async with AYAR_KILIT:
+        veri = json.dumps(AYAR, ensure_ascii=False, indent=1) + "\n"
+        with open(AYAR_DOSYA, "w", encoding="utf-8") as f:
+            f.write(veri)
+        tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+        if not (tok and repo):
+            return False
+        url = f"https://api.github.com/repos/{repo}/contents/{AYAR_DOSYA}"
+        basl = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}
+        dal = os.environ.get("GITHUB_REF_NAME") or "main"
+        try:
+            async with aiohttp.ClientSession(headers=basl, timeout=aiohttp.ClientTimeout(total=30)) as ses:
+                async with ses.get(url, params={"ref": dal}) as r:
+                    sha = (await r.json()).get("sha") if r.status == 200 else None
+                govde = {"message": "Küfür ayarı güncellendi", "branch": dal,
+                         "content": base64.b64encode(veri.encode()).decode()}
+                if sha:
+                    govde["sha"] = sha
+                async with ses.put(url, json=govde) as r:
+                    r.raise_for_status()
+            return True
+        except Exception as e:
+            print("ayar kayit hatasi:", type(e).__name__)
+            return False
+
+
+ayar_yukle()
+
 intents = discord.Intents.default()
 intents.message_content = os.environ.get("MC_KAPALI") != "1"  # Developer Portal'da açık değilse otomatik kapanır
 client = discord.Client(intents=intents)
@@ -336,7 +382,7 @@ async def on_message(m):
             owner = await client.fetch_user(OWNER_ID)
             await owner.send(f"📩 {m.author.id} {m.author.name}\n{m.content[:1800]}", allowed_mentions=YOK)
         return
-    if kufur_mu(m.content):
+    if not kufur_serbest(m.author) and (kufur_mu(m.content) or await model_kufur_mu(m.content)):
         return await kufur_tepki(m)
     if not etiketlendi(m):
         return
@@ -404,13 +450,76 @@ DOTLU_KELIMELER = ["sik", "sikim", "sikik", "sikiş", "sikis", "sikiyim", "sikti
                    "sikmiş", "sikmis", "göt", "piç"]
 DOTLU = re.compile(r"(?<![a-zçğıöşü])(?:" + "|".join(_esnek(k) for k in DOTLU_KELIMELER)
                    + r")(?![a-zçğıöşü])")
+SERBEST_UZUNLUK = 4  # bu kadar harf ve altı küfür kısaltmaları (amk, aq, skrm, sktr...) serbest
+
+
+def _harf_sayisi(norm, kelime):
+    """Eşleşmenin içinde geçtiği kelimenin harf sayısı (aminaaa -> aynı harf tekrarı tek sayılır)."""
+    b, s = kelime.start(), kelime.end()
+    while s < len(norm) and norm[s].isalpha():
+        s += 1
+    while b > 0 and norm[b - 1].isalpha():
+        b -= 1
+    saf = re.sub(r"[^a-zçğıöşü]", "", norm[b:s])
+    return len(re.sub(r"(.)\1+", r"\1", saf))
 
 
 def kufur_mu(metin):
+    """Kelime listesi: sadece SERBEST_UZUNLUK harften uzun küfürler silinir."""
     if not metin:
         return False
-    dotlu = metin.replace("İ", "i").lower().translate(_LEET)
-    return bool(KUFUR.search(metin.translate(_TR).lower().translate(_LEET)) or DOTLU.search(dotlu))
+    a = metin.translate(_TR).lower().translate(_LEET)
+    b = metin.replace("İ", "i").lower().translate(_LEET)
+    return (any(_harf_sayisi(a, m) > SERBEST_UZUNLUK for m in KUFUR.finditer(a))
+            or any(_harf_sayisi(b, m) > SERBEST_UZUNLUK for m in DOTLU.finditer(b)))
+
+
+# ---- Yapay zeka filtresi (Türkçe BERT, işlemcide çalışır, sohbet modelinden bağımsız) ----
+FILTRE_MODEL = "atasoglu/turkish-base-bert-uncased-offenseval2020_tr"
+FILTRE_ESIK = 0.9  # bu güvenle "saldırgan" derse silinir
+_filtre = None  # None: yüklenmedi, False: yüklenemedi
+
+
+def filtre_yukle():
+    global _filtre
+    try:
+        os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+        import torch
+        from transformers import pipeline
+        torch.set_num_threads(1)  # sohbet modelinin işlemcisini yemesin
+        _filtre = pipeline("text-classification", model=FILTRE_MODEL, top_k=None)
+        print("kufur modeli hazir")
+    except Exception as e:
+        _filtre = False
+        print("kufur modeli yuklenemedi:", type(e).__name__)
+
+
+def _model_sil_mi(metin):
+    metin = re.sub(r"https?://\S+", " ", temizle(metin))
+    # kısaltmalar serbest: kısa kelimeleri çıkarıp kalan yazıyı değerlendir
+    kalan = " ".join(w for w in metin.split()
+                     if len(re.sub(r"[^a-zA-ZçğıöşüÇĞİÖŞÜ]", "", w)) > SERBEST_UZUNLUK)
+    if not kalan:
+        return False
+    kalan = kalan.replace("I", "ı").replace("İ", "i").lower()
+    sonuc = _filtre(kalan, truncation=True, max_length=128)[0]
+    return {d["label"]: d["score"] for d in sonuc}.get("OFF", 0) >= FILTRE_ESIK
+
+
+async def model_kufur_mu(metin):
+    if not AYAR["model"] or not _filtre or not metin:
+        return False
+    try:
+        return await asyncio.to_thread(_model_sil_mi, metin)
+    except Exception as e:
+        print("filtre hatasi:", type(e).__name__)
+        return False
+
+
+def kufur_serbest(u):
+    """Küfür serbest olan: yapımcı, izin verilen kişiler ve roller."""
+    return (yetkili(u) or u.id in AYAR["kisi"]
+            or any(r.id in AYAR["rol"] for r in getattr(u, "roles", ())))
 
 
 async def kufur_tepki(m):
@@ -445,6 +554,49 @@ def mod(ad, aciklama, **opis):
         f = app_commands.allowed_installs(guilds=True, users=False)(f)
         return tree.command(name=ad, description=aciklama)(f)
     return sar
+
+
+@mod("kufur", "Küfür filtresi ayarları", islem="Ne yapılsın", kisi="Kişi", rol="Rol")
+@app_commands.choices(islem=[
+    app_commands.Choice(name="Kişiye küfür izni ver", value="kisi_ver"),
+    app_commands.Choice(name="Kişinin küfür iznini kaldır", value="kisi_al"),
+    app_commands.Choice(name="Role küfür izni ver", value="rol_ver"),
+    app_commands.Choice(name="Rolün küfür iznini kaldır", value="rol_al"),
+    app_commands.Choice(name="Yapay zeka filtresini aç", value="model_ac"),
+    app_commands.Choice(name="Yapay zeka filtresini kapat", value="model_kapat"),
+    app_commands.Choice(name="Ayarları göster", value="liste")])
+async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
+                     kisi: Optional[discord.Member] = None, rol: Optional[discord.Role] = None):
+    await i.response.defer(ephemeral=True)
+    v = islem.value
+    if v.startswith("kisi") and not kisi:
+        return await i.followup.send("Bunun için **kisi** seçmelisin.", ephemeral=True)
+    if v.startswith("rol") and not rol:
+        return await i.followup.send("Bunun için **rol** seçmelisin.", ephemeral=True)
+    ozet = ""
+    if v in ("kisi_ver", "kisi_al", "rol_ver", "rol_al"):
+        liste = AYAR["kisi" if v.startswith("kisi") else "rol"]
+        hedef = kisi if v.startswith("kisi") else rol
+        if v.endswith("ver") and hedef.id not in liste:
+            liste.append(hedef.id)
+        if v.endswith("al") and hedef.id in liste:
+            liste.remove(hedef.id)
+        ozet = (f"✅ {hedef.mention} artık küfür " + ("edebilir." if v.endswith("ver") else "edemez.") + "\n")
+    elif v in ("model_ac", "model_kapat"):
+        AYAR["model"] = v == "model_ac"
+        ozet = "✅ Yapay zeka filtresi " + ("açıldı." if AYAR["model"] else "kapatıldı.") + "\n"
+    if v != "liste":
+        kaydedildi = await ayar_kaydet()
+        if not kaydedildi:
+            ozet += "⚠️ Kalıcı kaydedilemedi, bot yeniden başlayınca eski ayara dönebilir.\n"
+    kisiler = " ".join(f"<@{x}>" for x in AYAR["kisi"]) or "yok"
+    roller = " ".join(f"<@&{x}>" for x in AYAR["rol"]) or "yok"
+    durum = "hazır" if _filtre else ("yüklenemedi" if _filtre is False else "yükleniyor")
+    await i.followup.send(
+        f"{ozet}**Küfür ayarları**\nSerbest kişiler: {kisiler}\nSerbest roller: {roller}\n"
+        f"Yapay zeka filtresi: {'açık' if AYAR['model'] else 'kapalı'} ({durum})\n"
+        f"Kural: {SERBEST_UZUNLUK} harf ve altı kısaltmalar serbest, daha uzun küfürler silinir. "
+        f"Sen (yapımcı) her zaman serbestsin.", ephemeral=True, allowed_mentions=YOK)
 
 
 @tree.error
@@ -669,6 +821,7 @@ async def setup_hook():
     if not OWNER_ID:
         OWNER_ID = (await client.application_info()).owner.id
     await tree.sync()
+    asyncio.get_running_loop().run_in_executor(None, filtre_yukle)
 
 
 try:

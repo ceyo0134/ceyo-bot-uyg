@@ -11,7 +11,7 @@ on:
         required: false
         default: "hayir"
 permissions:
-  contents: read
+  contents: write
   actions: write
 concurrency:
   group: ceyobot
@@ -26,6 +26,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
+      - name: Kufur filtre modelini hazirla
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers
+          python -c "from transformers import pipeline; pipeline('text-classification', model='atasoglu/turkish-base-bert-uncased-offenseval2020_tr')"
       - name: Modeli hazirla
         if: ${{ hashFiles('sustur') == '' }}
         timeout-minutes: 12
@@ -40,6 +47,7 @@ jobs:
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
           OWNER_ID: ${{ secrets.OWNER_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
           DK: ${{ inputs.dakika }}
           SAATLIK: ${{ inputs.saatlik }}
         run: |

@@ -12,4 +12,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install transformers
-      - run: python .github/scripts/kufur_test.py 2>&1 | grep -v -E 'Warning|warn'
+      - run: python .github/scripts/kufur_test.py 2>&1 | grep -v -E "Warning|warn"

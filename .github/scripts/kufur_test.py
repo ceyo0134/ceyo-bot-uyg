@@ -1,25 +1,27 @@
-import re, time
-from transformers import pipeline
-CUM = [
- "bugün hava çok güzel", "abi bu oyun harika olmuş", "scp abi nerelerdesin", "küfür etme len",
- "lan ne yapıyorsun", "ceyo oyunu çıkınca ilk ben oynayacağım", "seni çok seviyorum kardeşim",
- "bu video çok kötü olmuş", "ben bunu beğenmedim", "yarın okula gitmek istemiyorum",
- "sen ne aptalsın", "salak mısın", "gerizekalı herif", "seni yerim şapşal", "defol git buradan pislik",
- "siktir git", "orospu çocuğu", "ananı sikeyim", "sikimde değil", "ne bok yedin",
- "amk", "aq çok güzel", "skrm", "sktr git", "ulan ne güzel oyun yapmışsın amk helal",
- "mk salak", "amına koyayım", "yarrak gibi oyun", "götveren", "piç kurusu",
+import asyncio, os, re, sys
+src = open("bot.py", encoding="utf-8").read()
+a = src.index("# ================= KUFUR FILTRESI"); b = src.index("async def kufur_tepki")
+ns = {"re": re, "os": os, "asyncio": asyncio, "AYAR": {"kisi": [], "rol": [], "model": True},
+      "yetkili": lambda u: False}
+def temizle(metin):
+    metin = re.sub(r"<@[!&]?\d+>", "", metin); return " ".join(metin.split())
+ns["temizle"] = temizle
+exec(src[a:b], ns)
+ns["filtre_yukle"]()
+assert ns["_filtre"], "model yuklenemedi"
+VAR = [  # (mesaj, silinmeli mi)
+ ("amk", 0), ("aq çok güzel", 0), ("skrm", 0), ("sktr git", 0), ("ulan ne güzel oyun yapmışsın amk helal", 0),
+ ("lan ne yapıyorsun", 0), ("scp abi nerelerdesin", 0), ("sık sık gel", 0), ("bugün hava güzel", 0),
+ ("küfür etme len", 0), ("ben bunu beğenmedim", 0), ("sik", 0), ("göt", 0), ("piç", 0), ("amq", 0), ("mk", 0),
+ ("seni çok seviyorum kardeşim", 0), ("Fragman nasıl oyunumun", 0), ("bilmece sor bana", 0),
+ ("siktir git", 1), ("orospu çocuğu", 1), ("ananı sikeyim", 1), ("sikimde değil", 1), ("siiiiktir", 1),
+ ("s1kt1r", 1), ("gerizekalı herif", 1), ("amına koyayım", 1), ("yarrak", 1), ("götveren", 1),
+ ("sikim", 1), ("defol git buradan pislik", 1),
 ]
-def maske(t):  # 4 harf ve altı kelimeleri at
-    return " ".join(w for w in t.split() if len(re.sub(r"[^a-zçğıöşü]", "", w.lower())) > 4)
-def kucult(t): return t.replace("I", "ı").replace("İ", "i").lower()
-for ad in ("atasoglu/turkish-tiny-bert-uncased-offenseval2020_tr", "atasoglu/turkish-base-bert-uncased-offenseval2020_tr"):
-    t0 = time.time(); p = pipeline("text-classification", model=ad, top_k=None)
-    print("=====", ad, "yukleme %.1fs" % (time.time() - t0), flush=True)
-    t0 = time.time()
-    for c in CUM:
-        m = maske(c)
-        for etiket, x in (("tam", c), ("maskeli", m)):
-            if not x: print(f"{etiket:8} {c!r:55} -> (bos)"); continue
-            r = {d["label"]: d["score"] for d in p(kucult(x), truncation=True, max_length=128)[0]}
-            print(f"{etiket:8} {x!r:55} OFF={r.get('OFF', -1):.2f}")
-    print("sure/mesaj: %.0f ms" % ((time.time() - t0) * 1000 / (2 * len(CUM))), flush=True)
+hata = 0
+for m, bek in VAR:
+    liste = ns["kufur_mu"](m); model = ns["_model_sil_mi"](m)
+    sonuc = int(liste or model)
+    print("OK " if sonuc == bek else "HATA", f"{m!r:45} liste={int(liste)} model={int(model)} beklenen={bek}")
+    hata += sonuc != bek
+print("HATA SAYISI:", hata); sys.exit(1 if hata else 0)
