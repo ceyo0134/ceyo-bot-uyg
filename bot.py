@@ -18,7 +18,7 @@ import base64
 import json
 
 AYAR_DOSYA = "ayarlar.json"
-AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_filtre": True,  # kisi/rol: küfür serbest olanların id'leri
+AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_filtre": True, "sustur": False,  # kisi/rol: küfür serbest olanların id'leri
         "kufur_uyari": {},  # "sunucu:kisi" -> küfür uyarı sayısı
         "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
@@ -113,7 +113,7 @@ CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün e
             "Patron belli: ceyo0134.", "Beni hayata geçiren ceyo0134."]
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
-KOMUT_CEVABI = (f"Komutlarım: /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
+KOMUT_CEVABI = (f"Komutlarım: /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
                 f"/uyari-sifirla, /yavaslat, /kilitle, /kilit-ac, /rol-ver, /rol-al, /nick, /bilgi. "
                 f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum.")
 
@@ -336,11 +336,21 @@ async def resim_anlat(ek):
     """Resmi Gemma'ya gösterir, İngilizce açıklamasını döndürür. Sohbet modelini etkilemez."""
     import base64
     veri = await ek.read()
-    istek = {"model": RESIM_MODEL, "stream": False, "keep_alive": "5m",
-             "options": {"num_predict": 220, "temperature": 0.2, "num_ctx": 2048},
+    try:  # küçült: daha az veri, daha hızlı
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(veri)).convert("RGB")
+        im.thumbnail((768, 768))
+        bio = io.BytesIO()
+        im.save(bio, "JPEG", quality=85)
+        veri = bio.getvalue()
+    except Exception:
+        pass
+    istek = {"model": RESIM_MODEL, "stream": False, "keep_alive": "10m",
+             "options": {"num_predict": 110, "temperature": 0.2, "num_ctx": 1024},
              "messages": [{"role": "user",
-                           "content": "Describe this image factually in English: main subjects, people, objects, "
-                                      "colors, setting, any visible text. Do not guess names of real people.",
+                           "content": "Describe this image factually in English in 2-3 short sentences: main subjects, "
+                                      "objects, colors, setting, any visible text. Do not guess names of real people.",
                            "images": [base64.b64encode(veri).decode()]}]}
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=420)) as s:
         async with s.post("http://127.0.0.1:11434/api/chat", json=istek) as r:
@@ -394,10 +404,22 @@ async def on_message(m):
                 print("silme hatasi:", type(e).__name__)
     if m.author.bot:
         return
-    if m.guild is None:  # özelden cevap yok, sadece sana iletilir
-        if m.author.id != OWNER_ID:
+    if m.guild is None:
+        if not yetkili(m.author):  # başkasının özel mesajına cevap yok, sadece yapımcıya iletilir
             owner = await client.fetch_user(OWNER_ID)
             await owner.send(f"📩 {m.author.id} {m.author.name}\n{m.content[:1800]}", allowed_mentions=YOK)
+            return
+        # yapımcı özelden yazınca sohbet eder (/sustur bunu etkilemez)
+        metin = temizle(m.content)
+        resim = resim_bul(m)
+        if not metin and resim:
+            metin = "Bu resimde ne var, bir bak."
+        if not metin:
+            return
+        if kilit.locked():
+            await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
+        async with kilit:
+            await cevapla(m, metin, resim)
         return
     serbest = kufur_serbest(m.author)
     if not serbest and (kufur_mu(m.content) or await model_kufur_mu(m.content)):
@@ -414,6 +436,8 @@ async def on_message(m):
         if skor >= RESIM_ESIK:
             return await resim_tepki(m, skor)
     if not etiketlendi(m):
+        return
+    if AYAR["sustur"]:  # /sustur açıkken sunucuda kimse botla sohbet edemez (filtreler çalışmaya devam eder)
         return
     if os.path.exists("sustur"):  # manuel mod: sadece "yazıyor" gösterir, cevap elle gönderilir
         if m.channel.id not in BEKLEYEN:
@@ -1041,6 +1065,16 @@ async def bot_test(i: discord.Interaction):
     except Exception as e:
         return await i.followup.send(f"❌ Kanal açılamadı ({type(e).__name__}). Botta Kanalları Yönet izni var mı?", ephemeral=True)
     await i.followup.send(f"✅ Test kanalı: {ch.mention} (sadece yöneticiler görebilir)", ephemeral=True)
+
+
+@mod("sustur", "Botun sunucuda sohbetini kapatır/açar (filtreler çalışmaya devam eder)")
+async def sustur_komut(i: discord.Interaction):
+    AYAR["sustur"] = not AYAR["sustur"]
+    await ayar_kaydet()
+    if AYAR["sustur"]:
+        await i.response.send_message("🔇 Susturuldum: sunucuda kimse benimle sohbet edemez. Filtreler çalışıyor, sana özelden yazabilirsin. Tekrar `/sustur` yazınca açılırım.", ephemeral=True)
+    else:
+        await i.response.send_message("🔊 Tekrar açıldım, sunucuda herkes benimle sohbet edebilir.", ephemeral=True)
 
 
 @mod("yardim", "Komut listesi")
