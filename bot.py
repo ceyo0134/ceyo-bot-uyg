@@ -402,7 +402,7 @@ async def on_message(m):
     serbest = kufur_serbest(m.author)
     if not serbest and (kufur_mu(m.content) or await model_kufur_mu(m.content)):
         return await kufur_tepki(m)
-    if not serbest and m.attachments:
+    if m.attachments:  # resim filtresi herkese uygulanir (yapimci dahil)
         skor = await resim_nsfw_skoru(m)
         if skor >= RESIM_ESIK:
             return await resim_tepki(m, skor)
