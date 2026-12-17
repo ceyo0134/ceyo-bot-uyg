@@ -407,7 +407,7 @@ async def on_message(m):
         if getattr(m.channel, "name", "") == "bot-test":  # test kanalinda skoru goster
             try:
                 durum = ("filtre YUKLENEMEDI" if _resim_filtre is False else "filtre henuz yuklenmedi" if _resim_filtre is None
-                         else "filtre kapali" if not AYAR["resim_filtre"] else f"müstehcen skoru: {skor:.3f} (eşik {RESIM_ESIK})")
+                         else "filtre kapali" if not AYAR["resim_filtre"] else f"müstehcen skoru: {skor:.3f} (eşik {RESIM_ESIK}) - {_DETAY.get(m.id, '')}")
                 await m.reply(f"🔍 {durum}", mention_author=False)
             except Exception:
                 pass
@@ -563,6 +563,8 @@ def kufur_serbest(u):
 RESIM_FILTRE_MODEL = "Falconsai/nsfw_image_detection"
 RESIM_ESIK = 0.8  # bu güvenle "müstehcen" derse silinir
 RESIM_MUTE_DK = 10
+RESIM_PARCA_ESIK = 0.97  # parcalar (ekran goruntusu icindeki kucuk resim) icin daha siki esik
+_DETAY = {}  # mesaj id -> 'tam x / parca y' (hata ayiklama)
 _resim_filtre = None  # None: yüklenmedi, False: yüklenemedi
 
 
@@ -581,7 +583,7 @@ def resim_filtre_yukle():
 
 def _resim_skoru(veri):
     """Tüm resim + parçalar (2x2, 3x3): ekran görüntüsü içindeki küçük resimler de yakalansın.
-    Parçalar daha sıkı eşikle (0.9) sayılır ki yanlış alarm artmasın."""
+    Parçalar daha sıkı eşikle (0.97) sayılır ki yanlış alarm artmasın."""
     import io
     from PIL import Image
     im = Image.open(io.BytesIO(veri)).convert("RGB")  # gif ise ilk kare
@@ -598,7 +600,7 @@ def _resim_skoru(veri):
     sonuc = _resim_filtre([tum] + parcalar, top_k=2, batch_size=8)
     skorlar = [{d["label"]: d["score"] for d in r}.get("nsfw", 0.0) for r in sonuc]
     tam, parca = skorlar[0], max(skorlar[1:], default=0.0)
-    return max(tam, parca if parca >= 0.9 else 0.0)
+    return max(tam, parca if parca >= RESIM_PARCA_ESIK else 0.0), tam, parca
 
 
 async def resim_nsfw_skoru(m):
@@ -615,7 +617,10 @@ async def resim_nsfw_skoru(m):
         if (a.content_type or "").split(";")[0] not in RESIM_TURLERI + ("image/gif",) or a.size > 10_000_000:
             continue
         try:
-            en = max(en, await asyncio.to_thread(_resim_skoru, await a.read()))
+            sk, tam, parca = await asyncio.to_thread(_resim_skoru, await a.read())
+            if sk >= en:
+                _DETAY[m.id] = f"tam resim {tam:.2f} / parça {parca:.2f}"
+            en = max(en, sk)
         except Exception as e:
             print("resim filtre hatasi:", type(e).__name__)
     return en
@@ -723,12 +728,13 @@ async def resim_tepki(m, skor):
         await m.channel.send(yazi, allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=15)
     except Exception as e:
         print("uyari hatasi:", type(e).__name__)
-    if mute_sirasi:
+    if True:  # her silme yonetici kanalina yazilir (yanlis alarmlari yakalamak icin skor ayrintisiyle)
         try:
             ch = await kayit_kanali(m.guild)
             durum = (f"🔇 {m.author.mention} ({m.author}) müstehcen resimden **{RESIM_MUTE_DK} dakika susturuldu**."
-                     if susturuldu else f"⚠️ {m.author.mention} ({m.author}) müstehcen resim attı ama **susturamadım** (yetkisi benden yüksek olabilir).")
-            await ch.send(f"{durum}\nKanal: {m.channel.mention}\nDosya: {adlar}\nSkor: {skor:.2f}", allowed_mentions=YOK)
+                     if susturuldu else f"🖼️ {m.author.mention} ({m.author}) resmi silindi (uyarı {n % UYARI_SAYISI or UYARI_SAYISI}/{UYARI_SAYISI})"
+                     + (" - **susturamadım** (yetkisi benden yüksek olabilir)." if mute_sirasi else "."))
+            await ch.send(f"{durum}\nKanal: {m.channel.mention}\nDosya: {adlar}\nSkor: {skor:.2f} ({_DETAY.get(m.id, "")})", allowed_mentions=YOK)
         except Exception as e:
             print("kayit kanali hatasi:", type(e).__name__)
 
