@@ -483,7 +483,8 @@ DOTLU = re.compile(r"(?<![a-zçğıöşü])(?:" + "|".join(_esnek(k) for k in DO
 PORNO_KELIMELER = ["porn", "porno", "pornhub", "xvideos", "xvideo", "xnxx", "xhamster", "redtube", "youporn",
                    "brazzers", "spankbang", "eporner", "xtube", "tube8", "hentai", "nhentai", "rule34",
                    "motherless", "chaturbate", "bongacams", "livejasmin", "stripchat", "onlyfans"]
-PORNO = re.compile(r"(?<![a-z])(?:" + "|".join(_esnek(k) for k in PORNO_KELIMELER) + r")|(?<![a-z])xxx+(?![a-z])")
+PORNO = re.compile(r"(?<![a-z])(?:" + "|".join(_esnek(k) for k in PORNO_KELIMELER) + r")|(?<![a-z])xxx+(?![a-z])"
+                   r"|(?<![a-z])p[ouvöıi0][rvuoö0]n[oöua0]")  # yazim hatali porno: puvno, pvrno, pourno...
 SERBEST_UZUNLUK = 4  # bu kadar harf ve altı küfür kısaltmaları (amk, aq, skrm, sktr...) serbest
 
 
