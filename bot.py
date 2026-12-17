@@ -573,12 +573,25 @@ def resim_filtre_yukle():
 
 
 def _resim_skoru(veri):
+    """Tüm resim + parçalar (2x2, 3x3): ekran görüntüsü içindeki küçük resimler de yakalansın.
+    Parçalar daha sıkı eşikle (0.9) sayılır ki yanlış alarm artmasın."""
     import io
     from PIL import Image
     im = Image.open(io.BytesIO(veri)).convert("RGB")  # gif ise ilk kare
-    im.thumbnail((448, 448))
-    sonuc = _resim_filtre(im, top_k=2)
-    return {d["label"]: d["score"] for d in sonuc}.get("nsfw", 0.0)
+    im.thumbnail((896, 896))
+    w, h = im.size
+    parcalar = []
+    if min(w, h) >= 300:
+        for n in (2, 3):
+            for r in range(n):
+                for c in range(n):
+                    parcalar.append(im.crop((c * w // n, r * h // n, (c + 1) * w // n, (r + 1) * h // n)))
+    tum = im.copy()
+    tum.thumbnail((448, 448))
+    sonuc = _resim_filtre([tum] + parcalar, top_k=2, batch_size=8)
+    skorlar = [{d["label"]: d["score"] for d in r}.get("nsfw", 0.0) for r in sonuc]
+    tam, parca = skorlar[0], max(skorlar[1:], default=0.0)
+    return max(tam, parca if parca >= 0.9 else 0.0)
 
 
 async def resim_nsfw_skoru(m):
