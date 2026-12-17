@@ -1,5 +1,8 @@
 {
  "kisi": [],
  "rol": [],
- "model": true
+ "model": true,
+ "yapimci_serbest": true,
+ "kufur_uyari": {},
+ "kanal": {}
 }
