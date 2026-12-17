@@ -18,7 +18,9 @@ import base64
 import json
 
 AYAR_DOSYA = "ayarlar.json"
-AYAR = {"kisi": [], "rol": [], "model": True}  # kisi/rol: küfür serbest olanların id'leri
+AYAR = {"kisi": [], "rol": [], "model": True,  # kisi/rol: küfür serbest olanların id'leri
+        "kufur_uyari": {},  # "sunucu:kisi" -> küfür uyarı sayısı
+        "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
 
 
@@ -56,6 +58,21 @@ async def ayar_kaydet():
         except Exception as e:
             print("ayar kayit hatasi:", type(e).__name__)
             return False
+
+
+_KAYIT_GOREV = None
+
+
+def ayar_kaydet_gec(sn=30):
+    """Sık değişen sayaçlar için: en fazla her 30 sn'de bir kaydeder (repoya fazla commit atmasın)."""
+    global _KAYIT_GOREV
+    if _KAYIT_GOREV and not _KAYIT_GOREV.done():
+        return
+
+    async def is_():
+        await asyncio.sleep(sn)
+        await ayar_kaydet()
+    _KAYIT_GOREV = asyncio.create_task(is_())
 
 
 ayar_yukle()
@@ -522,16 +539,72 @@ def kufur_serbest(u):
             or any(r.id in AYAR["rol"] for r in getattr(u, "roles", ())))
 
 
+MUTE_DK = 2  # her 3. küfürde bu kadar dakika susturulur
+UYARI_SAYISI = 3
+
+
+async def kayit_kanali(g):
+    """Mute kayıt kanalı: sadece yöneticiler/moderatörler görür. Yoksa botun kendisi açar."""
+    kid = AYAR["kanal"].get(str(g.id))
+    ch = g.get_channel(kid) if kid else None
+    if ch:
+        return ch
+    ow = {g.default_role: discord.PermissionOverwrite(view_channel=False),
+          g.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)}
+    for r in g.roles:
+        p = r.permissions
+        if r.is_default() or r.managed:
+            continue
+        if (p.administrator or p.manage_guild or p.moderate_members or p.manage_messages
+                or p.kick_members or p.ban_members):
+            ow[r] = discord.PermissionOverwrite(view_channel=True, read_message_history=True)
+    sahip = g.get_member(OWNER_ID) if OWNER_ID else None
+    if sahip:
+        ow[sahip] = discord.PermissionOverwrite(view_channel=True, read_message_history=True)
+    ch = await g.create_text_channel(
+        "mute-kayitlari", overwrites=ow, reason="Küfür mute kayıtları (sadece yöneticiler görür)",
+        topic="Küfürden susturulanlar burada görünür. Sadece yöneticiler görebilir.")
+    AYAR["kanal"][str(g.id)] = ch.id
+    await ayar_kaydet()
+    return ch
+
+
 async def kufur_tepki(m):
+    icerik = m.content
     try:
         await m.delete()
     except Exception as e:
         print("silme hatasi:", type(e).__name__)
+    anahtar = f"{m.guild.id}:{m.author.id}"
+    n = AYAR["kufur_uyari"].get(anahtar, 0) + 1
+    AYAR["kufur_uyari"][anahtar] = n
+    ayar_kaydet_gec()
+    sira = (n - 1) % UYARI_SAYISI + 1
+    mute_vakti = n % UYARI_SAYISI == 0
+    susturuldu = False
+    if mute_vakti:
+        try:
+            await m.author.timeout(datetime.timedelta(minutes=MUTE_DK), reason=f"Küfür ({n}. uyarı)")
+            susturuldu = True
+        except Exception as e:
+            print("mute hatasi:", type(e).__name__)
+    yazi = f"{m.author.mention} küfür etme, mesajın silindi. ⚠️ Uyarı {sira}/{UYARI_SAYISI}"
+    if susturuldu:
+        yazi += f" • {MUTE_DK} dakika susturuldun 🔇"
     try:
-        await m.channel.send(f"{m.author.mention} küfür etme, mesajın silindi.",
-                             allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=10)
+        await m.channel.send(yazi, allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=10)
     except Exception as e:
         print("uyari hatasi:", type(e).__name__)
+    if mute_vakti:  # kayıt kanalına sadece mute olunca yazılır
+        try:
+            ch = await kayit_kanali(m.guild)
+            durum = (f"🔇 {m.author.mention} ({m.author}) **{MUTE_DK} dakika susturuldu**." if susturuldu
+                     else f"⚠️ {m.author.mention} ({m.author}) için mute vakti geldi ama **susturamadım** "
+                          f"(yetkim ya da rol sıram yetmiyor olabilir).")
+            await ch.send(f"{durum}\nToplam küfür uyarısı: {n}\nKanal: {m.channel.mention}\n"
+                          f"Silinen mesaj: ||{icerik[:300].replace('|', '')}||", allowed_mentions=YOK)
+        except Exception as e:
+            print("kayit kanali hatasi:", type(e).__name__)
 
 
 # ================= MODERASYON KOMUTLARI (sadece ceyo0134_yt) =================
@@ -564,12 +637,14 @@ def mod(ad, aciklama, **opis):
     app_commands.Choice(name="Rolün küfür iznini kaldır", value="rol_al"),
     app_commands.Choice(name="Yapay zeka filtresini aç", value="model_ac"),
     app_commands.Choice(name="Yapay zeka filtresini kapat", value="model_kapat"),
+    app_commands.Choice(name="Kişinin küfür uyarılarını sıfırla", value="uyari_sifirla"),
+    app_commands.Choice(name="Mute kayıt kanalını aç", value="kayit_ac"),
     app_commands.Choice(name="Ayarları göster", value="liste")])
 async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
                      kisi: Optional[discord.Member] = None, rol: Optional[discord.Role] = None):
     await i.response.defer(ephemeral=True)
     v = islem.value
-    if v.startswith("kisi") and not kisi:
+    if (v.startswith("kisi") or v == "uyari_sifirla") and not kisi:
         return await i.followup.send("Bunun için **kisi** seçmelisin.", ephemeral=True)
     if v.startswith("rol") and not rol:
         return await i.followup.send("Bunun için **rol** seçmelisin.", ephemeral=True)
@@ -582,10 +657,19 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
         if v.endswith("al") and hedef.id in liste:
             liste.remove(hedef.id)
         ozet = (f"✅ {hedef.mention} artık küfür " + ("edebilir." if v.endswith("ver") else "edemez.") + "\n")
+    elif v == "uyari_sifirla":
+        AYAR["kufur_uyari"].pop(f"{i.guild_id}:{kisi.id}", None)
+        ozet = f"✅ {kisi.mention} küfür uyarıları sıfırlandı.\n"
+    elif v == "kayit_ac":
+        try:
+            ch = await kayit_kanali(i.guild)
+            ozet = f"✅ Mute kayıt kanalı: {ch.mention} (sadece yöneticiler görür)\n"
+        except discord.Forbidden:
+            return await i.followup.send("Kanal açamadım. Rolüme **Kanalları Yönet** izni ver.", ephemeral=True)
     elif v in ("model_ac", "model_kapat"):
         AYAR["model"] = v == "model_ac"
         ozet = "✅ Yapay zeka filtresi " + ("açıldı." if AYAR["model"] else "kapatıldı.") + "\n"
-    if v != "liste":
+    if v not in ("liste", "kayit_ac"):
         kaydedildi = await ayar_kaydet()
         if not kaydedildi:
             ozet += "⚠️ Kalıcı kaydedilemedi, bot yeniden başlayınca eski ayara dönebilir.\n"
@@ -595,6 +679,8 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
     await i.followup.send(
         f"{ozet}**Küfür ayarları**\nSerbest kişiler: {kisiler}\nSerbest roller: {roller}\n"
         f"Yapay zeka filtresi: {'açık' if AYAR['model'] else 'kapalı'} ({durum})\n"
+        f"Kural: her küfürde uyarı; {UYARI_SAYISI}. küfürde (ve her {UYARI_SAYISI}'te bir) {MUTE_DK} dk mute.\n"
+        f"Mute kayıt kanalı: {('<#%s>' % AYAR['kanal'].get(str(i.guild_id))) if AYAR['kanal'].get(str(i.guild_id)) else 'henüz açılmadı'}\n"
         f"Kural: {SERBEST_UZUNLUK} harf ve altı kısaltmalar serbest, daha uzun küfürler silinir. "
         f"Sen (yapımcı) her zaman serbestsin.", ephemeral=True, allowed_mentions=YOK)
 
