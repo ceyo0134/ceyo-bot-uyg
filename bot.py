@@ -655,6 +655,8 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
     if v in ("kisi_ver", "kisi_al", "rol_ver", "rol_al"):
         liste = AYAR["kisi" if v.startswith("kisi") else "rol"]
         hedef = kisi if v.startswith("kisi") else rol
+        if v.startswith("kisi") and yetkili(kisi):  # yapımcıyı seçince doğrudan yapımcı ayarı değişir
+            AYAR["yapimci_serbest"] = v.endswith("ver")
         if v.endswith("ver") and hedef.id not in liste:
             liste.append(hedef.id)
         if v.endswith("al") and hedef.id in liste:
@@ -686,7 +688,7 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
     await i.followup.send(
         f"{ozet}**Küfür ayarları**\nSerbest kişiler: {kisiler}\nSerbest roller: {roller}\n"
         f"Yapay zeka filtresi: {'açık' if AYAR['model'] else 'kapalı'} ({durum})\n"
-        f"Kural: her küfürde uyarı; {UYARI_SAYISI}. küfürde (ve her {UYARI_SAYISI}'te bir) {MUTE_DK} dk mute.\n"
+        f"Uyarı: her küfürde uyarı; {UYARI_SAYISI}. küfürde (ve her {UYARI_SAYISI}'te bir) {MUTE_DK} dk mute.\n"
         f"Mute kayıt kanalı: {('<#%s>' % AYAR['kanal'].get(str(i.guild_id))) if AYAR['kanal'].get(str(i.guild_id)) else 'henüz açılmadı'}\n"
         f"Kural: {SERBEST_UZUNLUK} harf ve altı kısaltmalar serbest, daha uzun küfürler silinir. "
         f"Yapımcı (sen): {'serbest' if AYAR['yapimci_serbest'] else 'filtreye tabi'}.", ephemeral=True, allowed_mentions=YOK)
