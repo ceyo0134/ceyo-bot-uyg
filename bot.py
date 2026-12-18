@@ -486,8 +486,6 @@ async def on_message(m):
                 pass
         if skor >= RESIM_ESIK:
             return await resim_tepki(m, skor)
-        if AYAR["resim_filtre"] and _resim_filtre and not (getattr(m.channel, "is_nsfw", lambda: False)()):
-            asyncio.create_task(gemma_kontrol(m))
     if not etiketlendi(m):
         return
     if AYAR["sustur"]:  # /sustur açıkken sunucuda kimse botla sohbet edemez (filtreler çalışmaya devam eder)
@@ -645,6 +643,15 @@ _resim_filtre = None  # None: yüklenmedi, False: yüklenemedi
 
 
 RESIM_MODEL2_PAYI = 0.1  # model2 skoruna eklenir: model2 >= 0.7 ise silinir
+RESIM_CLIP_MODEL = "openai/clip-vit-base-patch32"  # ucuncu goz: nesne/urun (seks oyuncagi vb.) icin sifir-ornek siniflandirma
+RESIM_CLIP_PAYI = 0.1
+CLIP_MUSTEHCEN = ["a photo of a sex toy", "a photo of a dildo", "a photo of genitals", "a photo of a naked person",
+                  "a pornographic image", "a drawing of sexual activity"]
+CLIP_GUVENLI = ["a photo of a person wearing clothes", "a photo of a car", "a photo of food", "a photo of an animal",
+                "a screenshot of a phone app", "a cartoon character", "a landscape photo", "a photo of an everyday object",
+                "a photo of text", "a photo of a children's toy", "a photo of a kitchen tool", "a photo of a bottle",
+                "a photo of a face", "a video game screenshot", "a meme"]
+_clip = None
 RESIM_FILTRE_MODEL2 = "AdamCodd/vit-base-nsfw-detector"  # cizim/anime de gordu; ikinci gorus
 _resim_filtre2 = None  # None/False: yok ya da yuklenemedi -> tek model
 
@@ -661,6 +668,13 @@ def resim_filtre_yukle():
         _resim_filtre = False
         print("resim filtresi yuklenemedi:", type(e).__name__, str(e)[:300])
         return
+    global _clip
+    try:
+        _clip = pipeline("zero-shot-image-classification", model=RESIM_CLIP_MODEL)
+        print("clip hazir")
+    except Exception as e:
+        _clip = False
+        print("clip yuklenemedi:", type(e).__name__, str(e)[:300])
     try:
         _resim_filtre2 = pipeline("image-classification", model=RESIM_FILTRE_MODEL2)
         print("resim filtresi 2 hazir")
@@ -673,19 +687,27 @@ def _nsfw_puani(sonuc):
     return {d["label"].lower(): d["score"] for d in sonuc}.get("nsfw", 0.0)
 
 
+def _clip_puani(im):
+    """CLIP: resmin müstehcen etiketlere düşen toplam olasılığı (0-1). Yüklenmediyse -1."""
+    if not _clip:
+        return -1.0
+    sonuc = _clip(im, candidate_labels=CLIP_MUSTEHCEN + CLIP_GUVENLI)
+    return sum(d["score"] for d in sonuc if d["label"] in CLIP_MUSTEHCEN)
+
+
 def _resim_skoru(veri):
-    """İki modelden biri müstehcen derse silinir: model1 gerçek fotoğraflarda, model2 çizim/anime/çizgi filmde iyi.
-    Model2 çizimleri 0.7-0.8 civarı puanlıyor, bu yüzden skoruna payı eklenir (0.7 -> eşik 0.8).
-    İkinci model yüklenemediyse sadece birincisi kullanılır."""
+    """Üç göz, biri müstehcen derse silinir: model1 gerçek fotoğraflarda, model2 çizim/anime/çizgi filmde,
+    CLIP nesne/ürün (seks oyuncağı gibi) resimlerde iyi. Model2 ve CLIP skoruna pay eklenir (0.7 -> eşik 0.8).
+    Yüklenemeyen model atlanır. Dönüş: (skor, model1, model2, clip)"""
     import io
     from PIL import Image
     im = Image.open(io.BytesIO(veri)).convert("RGB")  # gif ise ilk kare
     im.thumbnail((896, 896))
     a = _nsfw_puani(_resim_filtre(im, top_k=2))
-    if not _resim_filtre2:
-        return a, a, -1.0
-    b = _nsfw_puani(_resim_filtre2(im, top_k=2))
-    return max(a, b + RESIM_MODEL2_PAYI), a, b
+    b = _nsfw_puani(_resim_filtre2(im, top_k=2)) if _resim_filtre2 else -1.0
+    c = _clip_puani(im)
+    skor = max(a, b + RESIM_MODEL2_PAYI if b >= 0 else 0.0, c + RESIM_CLIP_PAYI if c >= 0 else 0.0)
+    return skor, a, b, c
 
 
 async def resim_nsfw_skoru(m):
@@ -702,9 +724,10 @@ async def resim_nsfw_skoru(m):
         if (a.content_type or "").split(";")[0] not in RESIM_TURLERI + ("image/gif",) or a.size > 10_000_000:
             continue
         try:
-            sk, m1, m2 = await asyncio.to_thread(_resim_skoru, await a.read())
+            sk, m1, m2, m3 = await asyncio.to_thread(_resim_skoru, await a.read())
             if sk >= en:
-                _DETAY[m.id] = f"model1 {m1:.2f} / model2 " + (f"{m2:.2f}" if m2 >= 0 else "yok")
+                _DETAY[m.id] = (f"model1 {m1:.2f} / model2 " + (f"{m2:.2f}" if m2 >= 0 else "yok")
+                                + " / clip " + (f"{m3:.2f}" if m3 >= 0 else "yok"))
             en = max(en, sk)
         except Exception as e:
             print("resim filtre hatasi:", type(e).__name__)
