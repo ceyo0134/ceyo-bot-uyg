@@ -332,6 +332,57 @@ def resim_bul(m):
     return None
 
 
+GEMMA_SEM = asyncio.Semaphore(1)
+GEMMA_BEKLEYEN = 0
+
+
+async def gemma_evet_hayir(ek):
+    """Gemma'ya resmi gösterip müstehcen mi diye sorar. True=müstehcen, None=cevap anlaşılmadı."""
+    import base64, io
+    from PIL import Image
+    im = Image.open(io.BytesIO(await ek.read())).convert("RGB")
+    im.thumbnail((512, 512))
+    bio = io.BytesIO()
+    im.save(bio, "JPEG", quality=80)
+    istek = {"model": RESIM_MODEL, "stream": False, "keep_alive": "10m",
+             "options": {"num_predict": 4, "temperature": 0, "num_ctx": 1024},
+             "messages": [{"role": "user",
+                           "content": "Does this image show nudity, genitals, a sex toy, or explicit sexual content? "
+                                      "Answer with exactly one word: YES or NO.",
+                           "images": [base64.b64encode(bio.getvalue()).decode()]}]}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=300)) as se:
+        async with se.post("http://127.0.0.1:11434/api/chat", json=istek) as r:
+            r.raise_for_status()
+            c = (await r.json())["message"]["content"].strip().upper()
+    return True if c.startswith("YES") else False if c.startswith("NO") else None
+
+
+async def gemma_kontrol(m):
+    """Hızlı filtrelerden geçen resimleri arka planda Gemma'ya da sorar (nesne/ürün gibi modellerin kaçırdıkları).
+    Sohbeti bekletmez; müstehcen derse mesaj biraz geç silinir."""
+    global GEMMA_BEKLEYEN
+    ek = next((a for a in m.attachments if (a.content_type or "").split(";")[0] in RESIM_TURLERI and a.size <= RESIM_LIMIT), None)
+    if not ek or GEMMA_BEKLEYEN >= 4:
+        return
+    GEMMA_BEKLEYEN += 1
+    try:
+        async with GEMMA_SEM:
+            sonuc = await gemma_evet_hayir(ek)
+    except Exception as e:
+        print("gemma kontrol hatasi:", type(e).__name__)
+        return
+    finally:
+        GEMMA_BEKLEYEN -= 1
+    if getattr(m.channel, "name", "") == "bot-test":
+        try:
+            await m.reply(f"🔍 gemma: {'EVET (müstehcen)' if sonuc else 'HAYIR' if sonuc is False else 'anlaşılmadı'}", mention_author=False)
+        except Exception:
+            pass
+    if sonuc:
+        _DETAY[m.id] = _DETAY.get(m.id, "") + " / gemma EVET"
+        await resim_tepki(m, 0.99)
+
+
 async def resim_anlat(ek):
     """Resmi Gemma'ya gösterir, İngilizce açıklamasını döndürür. Sohbet modelini etkilemez."""
     import base64
@@ -435,6 +486,8 @@ async def on_message(m):
                 pass
         if skor >= RESIM_ESIK:
             return await resim_tepki(m, skor)
+        if AYAR["resim_filtre"] and _resim_filtre and not (getattr(m.channel, "is_nsfw", lambda: False)()):
+            asyncio.create_task(gemma_kontrol(m))
     if not etiketlendi(m):
         return
     if AYAR["sustur"]:  # /sustur açıkken sunucuda kimse botla sohbet edemez (filtreler çalışmaya devam eder)
