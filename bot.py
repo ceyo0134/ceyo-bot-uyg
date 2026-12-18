@@ -375,7 +375,7 @@ async def gemma_kontrol(m):
         GEMMA_BEKLEYEN -= 1
     if getattr(m.channel, "name", "") == "bot-test":
         try:
-            await m.reply(f"🔍 gemma: {'EVET (müstehcen)' if sonuc else 'HAYIR' if sonuc is False else 'anlaşılmadı'}", mention_author=False)
+            await m.reply(f"🔍 gemma: {'müstehcen içerik VAR' if sonuc else 'müstehcen içerik YOK' if sonuc is False else 'anlaşılmadı'}", mention_author=False)
         except Exception:
             pass
     if sonuc:
