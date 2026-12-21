@@ -18,7 +18,7 @@ jobs:
           docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama >/dev/null
           for i in $(seq 30); do curl -s localhost:11434/api/tags >/dev/null && break; sleep 2; done
           docker exec ollama ollama pull "${{ inputs.model }}" > /tmp/pull.log 2>&1 || { echo "INDIRME BASARISIZ: $(tail -c 300 /tmp/pull.log)"; exit 0; }
-          echo "INDIRME TAMAM"; df -h / | sed 's/^/DISK SONRA: /'
+          echo "INDIRME TAMAM"; docker exec ollama ollama list | sed "s/^/MODEL: /"; df -h / | sed 's/^/DISK SONRA: /'
           python3 - <<'PY'
           import json, time, urllib.request, subprocess
           def sor(metin):
@@ -30,7 +30,10 @@ jobs:
                   r = json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:11434/api/chat",
                         data=json.dumps(d).encode(), headers={"Content-Type": "application/json"}), timeout=1500))
               except Exception as e:
-                  print("HATA:", type(e).__name__, str(e)[:200]); return
+                  govde = ""
+                  try: govde = e.read().decode()[:400]
+                  except Exception: pass
+                  print("HATA:", type(e).__name__, str(e)[:100], govde); return
               ev, ed, ld = r.get("eval_count", 0), r.get("eval_duration", 1), r.get("load_duration", 0)
               print(f"SURE: toplam {time.time()-t:.0f}s, yukleme {ld/1e9:.0f}s, {ev} token, {ev/(ed/1e9):.1f} token/sn")
               print("CEVAP:", r["message"]["content"][:200].replace("\n", " "))
