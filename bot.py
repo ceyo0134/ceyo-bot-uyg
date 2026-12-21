@@ -102,7 +102,7 @@ async def panel(i: discord.Interaction):
 
 
 kilit = asyncio.Lock()
-MODEL = "aya-expanse:8b"
+MODEL = "gemma4:e4b"  # sohbet + resim analizi ayni model (gemma4:26b 18 GB, Actions'ın 15 GB belleğine sığmıyor)
 ONCELIKLI = "ceyo0134_yt"  # bu kullanici sira beklemez
 
 YAPIMCI_SORUSU = re.compile(
@@ -230,7 +230,7 @@ def emoji_sinirla(metin, en_fazla=1):
 
 
 async def _model(mesajlar, sicaklik=0.7):
-    veri = {"model": MODEL, "stream": False, "keep_alive": -1,
+    veri = {"model": MODEL, "stream": False, "keep_alive": -1, "think": False,
             "options": {"num_predict": 120, "temperature": sicaklik, "top_p": 0.9,
                         "repeat_penalty": 1.15, "num_ctx": 4096},
             "messages": mesajlar}
@@ -314,7 +314,7 @@ YOK = discord.AllowedMentions.none()
 BEKLEYEN = {}  # kanal id -> "yazıyor" mesajı
 
 
-RESIM_MODEL = "gemma3:4b"
+RESIM_MODEL = MODEL
 RESIM_TURLERI = ("image/jpeg", "image/png", "image/webp")  # gif/video alınmaz
 RESIM_LIMIT = 8_000_000  # bayt
 
@@ -344,7 +344,7 @@ async def gemma_evet_hayir(ek):
     im.thumbnail((512, 512))
     bio = io.BytesIO()
     im.save(bio, "JPEG", quality=80)
-    istek = {"model": RESIM_MODEL, "stream": False, "keep_alive": "10m",
+    istek = {"model": RESIM_MODEL, "stream": False, "think": False, "keep_alive": "10m",
              "options": {"num_predict": 4, "temperature": 0, "num_ctx": 1024},
              "messages": [{"role": "user",
                            "content": "Does this image show nudity, genitals, a sex toy, or explicit sexual content? "
@@ -397,7 +397,7 @@ async def resim_anlat(ek):
         veri = bio.getvalue()
     except Exception:
         pass
-    istek = {"model": RESIM_MODEL, "stream": False, "keep_alive": "10m",
+    istek = {"model": RESIM_MODEL, "stream": False, "think": False, "keep_alive": "10m",
              "options": {"num_predict": 110, "temperature": 0.2, "num_ctx": 1024},
              "messages": [{"role": "user",
                            "content": "Describe this image factually in English in 2-3 short sentences: main subjects, "
