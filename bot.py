@@ -409,6 +409,65 @@ async def resim_anlat(ek):
             return (await r.json())["message"]["content"].strip()[:1200]
 
 
+KOD_ISTEGI = re.compile(
+    r"\b(html|kod|script|site|sayfa|oyun|web|uygulama|hesap makinesi|program)\w*\b.*\b(yaz|yap|hazırla|oluştur|üret|kodla|çiz)(\b|sana|ar mısın|ar misin|abilir misin|arsın)"
+    r"|\b(yaz|yap|hazırla|oluştur|üret|kodla|çiz)(\b|sana|ar mısın|ar misin|abilir misin|arsın)\s+(bana\s+)?\w*\s*(html|kod|script|site|sayfa|oyun|web)",
+    re.IGNORECASE)
+HTML_DISI = re.compile(r"\b(python|java|c\+\+|c#|php|lua|kotlin|swift|bash|sql|unity|rust|golang)\b", re.IGNORECASE)
+HTML_SISTEM = ("Sen bir web geliştiricisisin. Kullanıcının isteğine göre TEK BİR tam HTML dosyası yaz: CSS ve JavaScript aynı dosyanın içinde olsun, "
+               "dış kütüphane, CDN, harici ağ isteği ve form gönderme olmasın. Telefonda da düzgün görünsün (viewport, dokunmatik uyumlu). "
+               "SADECE kodu ver: açıklama yazma, markdown çiti kullanma. <!DOCTYPE html> ile başla, </html> ile bitir. Arayüz yazıları kullanıcının dilinde olsun.")
+HTML_BEKLEME = {}  # kullanici id -> son istek zamani
+
+
+async def html_yaz(istek):
+    """Modele HTML yazdırır. (html, kesildi) döndürür. Uzun sürer: dakikalar."""
+    veri = {"model": MODEL, "stream": False, "keep_alive": -1, "think": False,
+            "options": {"num_predict": 2500, "temperature": 0.6, "top_p": 0.9, "num_ctx": 4096},
+            "messages": [{"role": "system", "content": HTML_SISTEM}, {"role": "user", "content": istek[:600]}]}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1500)) as se:
+        async with se.post("http://127.0.0.1:11434/api/chat", json=veri) as r:
+            r.raise_for_status()
+            d = await r.json()
+    html = re.sub(r"^```[a-zA-Z]*\s*|\s*```\s*$", "", d["message"]["content"].strip())
+    kesildi = d.get("done_reason") == "length"
+    if "<html" not in html.lower():
+        html = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body>\n" + html + "\n</body></html>"
+    elif "</html>" not in html.lower():
+        html += "\n</script></body></html>"
+    return html, kesildi
+
+
+async def html_cevapla(m, istek):
+    """Kod isteği: sadece HTML dosyası yazar ve dosya olarak gönderir."""
+    import io, time
+    if HTML_DISI.search(istek):
+        return await m.reply("Ben sadece HTML dosyası yazabiliyorum 🙂 (Python, Java gibi diller yok).", allowed_mentions=YOK)
+    simdi = time.time()
+    if m.author.name != ONCELIKLI and simdi - HTML_BEKLEME.get(m.author.id, 0) < 180:
+        return await m.reply("Az önce bir dosya yazdım, 3 dakika sonra tekrar iste 🙂", allowed_mentions=YOK, delete_after=15)
+    if kilit.locked():
+        if m.author.name != ONCELIKLI:
+            return await m.reply(MESGUL, allowed_mentions=YOK, delete_after=15)
+        await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
+    async with kilit:
+        HTML_BEKLEME[m.author.id] = simdi
+        durum = await m.reply("✍️ **HTML yazıyorum...** Birkaç dakika sürebilir, bitince dosya olarak atacağım.", allowed_mentions=YOK)
+        async with m.channel.typing():
+            try:
+                html, kesildi = await html_yaz(istek)
+            except Exception as e:
+                print("html hatasi:", type(e).__name__)
+                return await durum.edit(content="Şu an yazamadım, biraz sonra tekrar dener misin?", allowed_mentions=YOK)
+        ad = (re.sub(r"[^a-z0-9]+", "-", istek.lower().translate(_TR))[:30].strip("-") or "sayfa") + ".html"
+        try:
+            await durum.delete()
+        except Exception:
+            pass
+        await m.reply("Hazır 👇" + (" (uzun olduğu için sonu kesilmiş olabilir)" if kesildi else ""),
+                      file=discord.File(io.BytesIO(html.encode("utf-8")), filename=ad), allowed_mentions=YOK)
+
+
 async def cevapla(m, metin, resim=None):
     gecmis = await gecmis_al(m)
     durum = await m.reply(BEKLE, allowed_mentions=YOK)
@@ -505,6 +564,9 @@ async def on_message(m):
         if not m.content:  # Discord içeriği bota göstermedi
             return await m.reply(GORUNMUYOR, allowed_mentions=YOK)
         metin = "Selam"
+    if KOD_ISTEGI.search(metin) or (HTML_DISI.search(metin) and re.search(r"\b(yaz|yap|kodla|hazırla)(\b|sana|ar m)", metin, re.IGNORECASE)):
+        # kod isteği: sadece HTML dosyası
+        return await html_cevapla(m, metin)
     if m.author.name == ONCELIKLI:
         if kilit.locked():
             await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
