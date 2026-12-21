@@ -1,0 +1,57 @@
+name: Tam yuk testi
+run-name: Tam yuk testi ${{ inputs.model }}
+on:
+  workflow_dispatch:
+    inputs:
+      model: {required: true}
+      think: {required: true, default: "false"}
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Model + botun filtre modelleri birlikte
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama >/dev/null
+          for i in $(seq 30); do curl -s localhost:11434/api/tags >/dev/null && break; sleep 2; done
+          docker exec ollama ollama pull "${{ inputs.model }}" > /tmp/pull.log 2>&1 || { echo "INDIRME BASARISIZ"; exit 0; }
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu >/dev/null 2>&1
+          pip install -q transformers pillow >/dev/null 2>&1
+          python3 - <<'PY'
+          import json, time, urllib.request, subprocess, io
+          def sh(c): return subprocess.run(c, shell=True, capture_output=True, text=True).stdout.strip()
+          def sor(metin, n=80):
+              th = "${{ inputs.think }}"
+              th = False if th == "false" else th
+              d = {"model": "${{ inputs.model }}", "stream": False, "keep_alive": -1, "think": th,
+                   "messages": [{"role": "user", "content": metin}],
+                   "options": {"num_predict": n, "num_ctx": 4096, "temperature": 0.7}}
+              t = time.time()
+              try:
+                  r = json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:11434/api/chat",
+                        data=json.dumps(d).encode(), headers={"Content-Type": "application/json"}), timeout=900))
+              except Exception as e:
+                  g = ""
+                  try: g = e.read().decode()[:250]
+                  except Exception: pass
+                  print("HATA:", type(e).__name__, g); return
+              ev, ed = r.get("eval_count", 0), r.get("eval_duration", 1)
+              print(f"SURE: {time.time()-t:.0f}s, {ev} token, {ev/(ed/1e9):.1f} token/sn")
+              print("CEVAP:", repr(r["message"]["content"][:160]), "| dusunme:", repr(r["message"].get("thinking", "")[:40]))
+          sor("Selam, nasılsın? Tek cümleyle cevap ver.")
+          print("BELLEK model yuklu:", sh("free -m | sed -n 2p"))
+          import torch
+          from transformers import pipeline
+          torch.set_num_threads(1)
+          for ad, gorev in (("atasoglu/turkish-base-bert-uncased-offenseval2020_tr", "text-classification"),
+                            ("Falconsai/nsfw_image_detection", "image-classification"),
+                            ("AdamCodd/vit-base-nsfw-detector", "image-classification"),
+                            ("openai/clip-vit-base-patch32", "zero-shot-image-classification")):
+              pipeline(gorev, model=ad)
+          print("BELLEK filtreler de yuklu:", sh("free -m | sed -n 2p"))
+          sor("Bana kısa bir fıkra anlat.")
+          print("OLLAMA:", sh("docker exec ollama ollama ps").replace("\n", " | "))
+          print("OOM:", sh("dmesg 2>/dev/null | grep -i -c 'out of memory'"))
+          print("BELLEK son:", sh("free -m | sed -n 2p"))
+          PY
