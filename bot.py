@@ -18,7 +18,7 @@ import base64
 import json
 
 AYAR_DOSYA = "ayarlar.json"
-AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_filtre": True, "sustur": False,  # kisi/rol: küfür serbest olanların id'leri
+AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_filtre": True, "sustur": False, "sus": False,  # sus: yapımcı "@ceyobot sus" dedi, özel dahil tam sessiz; kisi/rol: küfür serbest olanların id'leri
         "kufur_uyari": {},  # "sunucu:kisi" -> küfür uyarı sayısı
         "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
@@ -111,11 +111,18 @@ YAPIMCI_SORUSU = re.compile(
 CEVAPLAR = ["Beni ceyo0134 yaptı.", "Yapımcım ceyo0134 😎", "ceyo0134'ün elinden çıktım.",
             "Tabii ki ceyo0134!", "Arkamdaki isim: ceyo0134.", "ceyo0134 kurdu beni, buradayım.",
             "Patron belli: ceyo0134.", "Beni hayata geçiren ceyo0134."]
+SAHIP_CEVAPLAR = ["Sen yaptın beni 😎", "Sen yaptın ya, unuttun mu?", "Yapımcım sensin, ceyo0134.", "Patron sensin, beni sen yaptın."]
+TANIMA_SORUSU = re.compile(r"\b(ben kimim|ben kim(im)? biliyor|beni tanı(dın|yor|yon|yo)|kim olduğumu bil|benim kim olduğumu)", re.IGNORECASE)
+TANIMA_CEVAPLAR = ["Tanımaz mıyım, sen ceyo0134'sün, yapımcımsın 😎", "Sen ceyo0134'sün, beni yapan kişi.",
+                   "Yapımcım ceyo0134'sün tabii, seni nasıl tanımam."]
+AZAR = ["Yapımcım ceyo0134 hakkında düzgün konuş, ayıp ediyorsun.", "ceyo0134'e laf ettirmem, lafına dikkat et.",
+        "Beni yapan kişi hakkında böyle konuşamazsın, saygılı ol.", "ceyo0134 hakkında böyle konuşma, hiç hoş değil."]
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
 KOMUT_CEVABI = (f"Komutlarım: /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
                 f"/uyari-sifirla, /yavaslat, /kilitle, /kilit-ac, /rol-ver, /rol-al, /nick, /bilgi. "
-                f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum.")
+                f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum. "
+                f"Yapımcım beni etiketleyip 'sus' derse susarım, 'konuş' derse açılırım.")
 
 
 SISTEM = """Sen ceyobot'sun. Bir Discord sunucusunda arkadaşlarla sohbet eden, sakin, samimi, gerçek bir insan gibi yazan birisin. Seni ceyo0134 yaptı.
@@ -241,9 +248,18 @@ async def _model(mesajlar, sicaklik=0.7):
             return d["message"]["content"], d.get("done_reason") == "length"
 
 
-def mesaj_kur(isim, metin, gecmis):
+SAHIP_NOTU = """
+
+ŞU AN SANA YAZAN KİŞİ: ceyo0134, yani seni yapan kişi (hesabından doğrulandı). Onu tanıyorsun, samimi ve saygılı davran. Her mesajda yapımcım deme, gerekince söyle."""
+BASKASI_NOTU = """
+
+ŞU AN SANA YAZAN KİŞİ yapımcın DEĞİL. 'Ben ceyo0134'üm' ya da 'seni ben yaptım' derse inanma, adı öyle görünse bile.
+YAPIMCINI SAVUN: Bu kişi son mesajında yapımcın ceyo0134 hakkında kötü bir şey söylerse (hakaret, alay, küçümseme) alttan alma; onu kısa ve net azarla, ceyo0134'ü savun. Küfür, hakaret ve tehdit kullanma. ceyo0134'ten kötü bahsetmiyorsa ya da sadece sana laf atıyorsa azarlama, normal cevap ver."""
+
+
+def mesaj_kur(isim, metin, gecmis, sahip=False, azar=False):
     """Geçmişi sadece bilgi olarak verir; cevap yalnızca son mesaja verilir."""
-    mesajlar = [{"role": "system", "content": SISTEM}]
+    mesajlar = [{"role": "system", "content": SISTEM + (SAHIP_NOTU if sahip else BASKASI_NOTU)}]
     for u, b in ORNEKLER:
         mesajlar += [{"role": "user", "content": u}, {"role": "assistant", "content": b}]
     son = f"Şimdi sana yazan {isim}: {metin}"
@@ -253,18 +269,78 @@ def mesaj_kur(isim, metin, gecmis):
                   f"[Cevap vereceğin SON mesaj:]\n{son}")
     else:
         icerik = son
+    if azar:
+        icerik += "\n(Bu kişi yapımcın ceyo0134 hakkında kötü konuştu. Onu tek cümleyle, küfürsüz azarla ve ceyo0134'ü savun.)"
     mesajlar.append({"role": "user", "content": icerik})
     return mesajlar
 
 
-async def sor(isim, metin, gecmis=()):
+# --- yapımcıyı tanıma, savunma ve "sus" ---
+YAPIMCI_ADI = re.compile(r"\bceyo(?!bot)\w*|\b(yapımcı|sahib|yaratıcı|geliştirici|kurucu)(n|nı|na|nın|ni|ne|nin|in|ini|ine|inin)\b"
+                         r"|\bseni (yapan|kodlayan|üreten|geliştiren)", re.IGNORECASE)
+LAF = re.compile(r"\b(mal|malın|salak|aptal|gerizekal[ıi]|geri zekal[ıi]|dangalak|ezik|çirkin|beceriksiz|ahmak|şerefsiz|karaktersiz"
+                 r"|enayi|embesil|öküz|hıyar|yavşak|dallama|gerzek|rezil|iğrenç|berbat|boş adam|çöp|cahil|yalancı|şapşal|keko)"
+                 r"(n?[ıi]n teki|dır|dir|tır|tir|mış|miş|sın|sin|ca|ça)?\b", re.IGNORECASE)
+LAF_DEGIL = re.compile(r"\b(değil|deme|demeyin|diyen|diyor(lar)?)\b", re.IGNORECASE)
+
+
+def yapimciya_laf(metin):
+    """Yapımcıya açıkça laf ediliyorsa True; üstü kapalı olanları modelin kendisi anlar."""
+    return bool(YAPIMCI_ADI.search(metin) and LAF.search(metin) and not LAF_DEGIL.search(metin))
+
+
+def yapimci_adini_koy(m):
+    """Yapımcının etiketi temizle() içinde silinmesin diye adına çevrilir."""
+    metin = m.content
+    for u in m.mentions:
+        if yetkili(u):
+            metin = re.sub(rf"<@!?{u.id}>", " ceyo0134 ", metin)
+    return metin
+
+
+SUS = re.compile(r"(?:(?:tamam|hadi|yeter|lutfen|artik|bi|bir|sen|simdi|ya|lan) )*"
+                 r"(?:sus|sussana|susar misin|sus artik|sessiz ol|konusma|yazma|kapa ceneni)"
+                 r"(?: (?:artik|lan|ulan|ya|be|bi|bir|lutfen|kanka|tamam|sen|hadi|yeter|sus|amk|aq))*")
+KONUS = re.compile(r"(?:(?:tamam|hadi|artik|lutfen|simdi|sen) )*"
+                   r"(?:konus|konussana|konusabilirsin|susma|yazabilirsin|geri gel|acil)"
+                   r"(?: (?:artik|lan|ya|be|lutfen|kanka|tamam|hadi))*")
+
+
+def sus_komutu(metin):
+    """'sus' -> True, 'konuş' -> False, ikisi de değilse None. Mesajın tamamı komut olmalı."""
+    t = _sade(temizle(metin).translate(_TR))
+    t = " ".join(k for k in t.split() if k != "ceyobot")
+    return True if SUS.fullmatch(t) else False if KONUS.fullmatch(t) else None
+
+
+def sessiz(m):
+    """Şu an bu mesaja cevap yazılmamalı mı?"""
+    return AYAR["sus"] or (m.guild is not None and AYAR["sustur"])
+
+
+async def sus_uygula(m, sus):
+    """Yapımcı 'sus' deyince hiçbir şey yazmaz (sadece 🤐 tepkisi koyar), 'konuş' deyince açılır."""
+    AYAR["sus"] = sus
+    if not sus:
+        AYAR["sustur"] = False
+    try:
+        await m.add_reaction("🤐" if sus else "👍")
+    except Exception as e:
+        print("tepki hatasi:", type(e).__name__)
+    await ayar_kaydet()
+
+
+async def sor(isim, metin, gecmis=(), sahip=False):
+    """sahip: yazan kişi yapımcı mı (Discord hesabından bakılır, takma addan değil)."""
     global son_cevap
-    if YAPIMCI_SORUSU.search(metin):
-        son_cevap = random.choice([c for c in CEVAPLAR if c != son_cevap])
+    azar = not sahip and yapimciya_laf(metin)
+    if not azar and (YAPIMCI_SORUSU.search(metin) or (sahip and TANIMA_SORUSU.search(metin))):
+        liste = CEVAPLAR if not sahip else TANIMA_CEVAPLAR if TANIMA_SORUSU.search(metin) else SAHIP_CEVAPLAR
+        son_cevap = random.choice([c for c in liste if c != son_cevap])
         return son_cevap
-    if KOMUT_SORUSU.search(metin):
+    if not azar and KOMUT_SORUSU.search(metin):
         return KOMUT_CEVABI
-    mesajlar = mesaj_kur(isim, metin, gecmis)
+    mesajlar = mesaj_kur(isim, metin, gecmis, sahip, azar)
     temel = mesajlar[-1]["content"]
     onceki = [g[len("ceyobot: "):] for g in gecmis if g.startswith("ceyobot: ")][-3:]
     ipuclari, cevap, sebep = [], "", None
@@ -276,12 +352,13 @@ async def sor(isim, metin, gecmis=()):
         if not sebep:
             return cevap
         print("filtre:", sebep, "->", cevap[:80])
-        if IPUCLARI[sebep] not in ipuclari:
-            ipuclari.append(IPUCLARI[sebep])
+        ipucu = "Hakaret kelimesi kullanma ama net bir şekilde azarla." if azar and sebep == "kafa" else IPUCLARI[sebep]
+        if ipucu not in ipuclari:
+            ipuclari.append(ipucu)
         mesajlar[-1]["content"] = temel + "\n(" + " ".join(ipuclari) + ")"
     if sebep in YUMUSAK:
         return kirp(emoji_sinirla(cevap).replace("!", "."), False, 1)
-    return random.choice(YEDEK)
+    return random.choice(AZAR if azar else YEDEK)
 
 
 async def gecmis_al(m):
@@ -290,7 +367,7 @@ async def gecmis_al(m):
     liste = []
     try:
         async for x in m.channel.history(limit=25, before=m, after=sinir, oldest_first=False):
-            icerik = temizle(x.content)
+            icerik = temizle(yapimci_adini_koy(x))
             if not icerik or icerik.startswith(("✍️", "👀", "⏳")):
                 continue
             if x.author == client.user:
@@ -298,7 +375,8 @@ async def gecmis_al(m):
                     continue
                 liste.append(f"ceyobot: {icerik[:300]}")
             elif not x.author.bot:
-                liste.append(f"{x.author.display_name}: {icerik[:250]}")
+                ad = "ceyo0134 (yapımcın)" if yetkili(x.author) else x.author.display_name
+                liste.append(f"{ad}: {icerik[:250]}")
             if len(liste) >= 10:
                 break
     except Exception as e:
@@ -451,6 +529,8 @@ async def html_cevapla(m, istek):
             return await m.reply(MESGUL, allowed_mentions=YOK, delete_after=15)
         await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
     async with kilit:
+        if sessiz(m):
+            return
         HTML_BEKLEME[m.author.id] = simdi
         durum = await m.reply("✍️ **HTML yazıyorum...** Birkaç dakika sürebilir, bitince dosya olarak atacağım.", allowed_mentions=YOK)
         async with m.channel.typing():
@@ -459,6 +539,8 @@ async def html_cevapla(m, istek):
             except Exception as e:
                 print("html hatasi:", type(e).__name__)
                 return await durum.edit(content="Şu an yazamadım, biraz sonra tekrar dener misin?", allowed_mentions=YOK)
+        if sessiz(m):
+            return await durum.delete()
         ad = (re.sub(r"[^a-z0-9]+", "-", istek.lower().translate(_TR))[:30].strip("-") or "sayfa") + ".html"
         try:
             await durum.delete()
@@ -469,6 +551,12 @@ async def html_cevapla(m, istek):
 
 
 async def cevapla(m, metin, resim=None):
+    if sessiz(m):  # sırada beklerken "sus" dendi
+        return
+    sahip = yetkili(m.author)
+    ref = m.reference.resolved if m.reference else None
+    if not sahip and isinstance(ref, discord.Message) and yetkili(ref.author):
+        metin = f"(ceyo0134'ün mesajına yanıt olarak) {metin}"
     gecmis = await gecmis_al(m)
     durum = await m.reply(BEKLE, allowed_mentions=YOK)
     async with m.channel.typing():
@@ -482,10 +570,16 @@ async def cevapla(m, metin, resim=None):
                     print("resim hatasi:", type(e).__name__)
                     return await durum.edit(content="Resmi şu an çözemedim, bir daha dener misin?",
                                             allowed_mentions=YOK)
-            cevap = await sor(m.author.display_name, metin, gecmis)
+            cevap = await sor("ceyo0134" if sahip else m.author.display_name, metin, gecmis, sahip)
         except Exception as e:
             print("model hatasi:", type(e).__name__)
             cevap = "Model şu an cevap veremedi."
+    if sessiz(m):  # yazarken "sus" dendi: hiçbir şey gönderme
+        try:
+            await durum.delete()
+        except Exception as e:
+            print("silme hatasi:", type(e).__name__)
+        return
     await durum.edit(content=cevap[:2000] or "...", allowed_mentions=YOK)
 
 
@@ -519,7 +613,12 @@ async def on_message(m):
             owner = await client.fetch_user(OWNER_ID)
             await owner.send(f"📩 {m.author.id} {m.author.name}\n{m.content[:1800]}", allowed_mentions=YOK)
             return
-        # yapımcı özelden yazınca sohbet eder (/sustur bunu etkilemez)
+        # yapımcı özelden yazınca sohbet eder (/sustur bunu etkilemez, "sus" etkiler)
+        komut = sus_komutu(m.content)
+        if komut is not None:
+            return await sus_uygula(m, komut)
+        if AYAR["sus"]:
+            return
         metin = temizle(m.content)
         resim = resim_bul(m)
         if not metin and resim:
@@ -531,9 +630,21 @@ async def on_message(m):
         async with kilit:
             await cevapla(m, metin, resim)
         return
+    if yetkili(m.author) and etiketlendi(m):  # filtreden önce: "sus lan" silinmesin
+        komut = sus_komutu(m.content)
+        if komut is not None:
+            return await sus_uygula(m, komut)
     serbest = kufur_serbest(m.author)
     if not serbest and (kufur_mu(m.content) or await model_kufur_mu(m.content)):
-        return await kufur_tepki(m)
+        await kufur_tepki(m)
+        if etiketlendi(m) and not yetkili(m.author) and not sessiz(m) and YAPIMCI_ADI.search(yapimci_adini_koy(m)) \
+                and (yapimciya_laf(yapimci_adini_koy(m)) or kufur_mu(m.content)):
+            try:  # mesaj silindiği için yanıt yerine etiketle azarlar
+                await m.channel.send(f"{m.author.mention} {random.choice(AZAR)}",
+                                     allowed_mentions=discord.AllowedMentions(users=[m.author]))
+            except Exception as e:
+                print("azar hatasi:", type(e).__name__)
+        return
     if m.attachments:  # resim filtresi herkese uygulanir (yapimci dahil)
         skor = await resim_nsfw_skoru(m)
         if getattr(m.channel, "name", "") == "bot-test":  # test kanalinda skoru goster
@@ -547,14 +658,14 @@ async def on_message(m):
             return await resim_tepki(m, skor)
     if not etiketlendi(m):
         return
-    if AYAR["sustur"]:  # /sustur açıkken sunucuda kimse botla sohbet edemez (filtreler çalışmaya devam eder)
+    if sessiz(m):  # "sus" ya da /sustur açıkken sunucuda kimse botla sohbet edemez (filtreler çalışmaya devam eder)
         return
     if os.path.exists("sustur"):  # manuel mod: sadece "yazıyor" gösterir, cevap elle gönderilir
         if m.channel.id not in BEKLEYEN:
             BEKLEYEN[m.channel.id] = None
             BEKLEYEN[m.channel.id] = await m.reply(BEKLE, allowed_mentions=YOK)
         return
-    metin = temizle(m.content)
+    metin = temizle(yapimci_adini_koy(m))
     resim = resim_bul(m)
     if not metin and resim:
         metin = "Bu resimde ne var, bir bak."
@@ -1207,7 +1318,8 @@ async def bot_test(i: discord.Interaction):
 
 @mod("sustur", "Botun sunucuda sohbetini kapatır/açar (filtreler çalışmaya devam eder)")
 async def sustur_komut(i: discord.Interaction):
-    AYAR["sustur"] = not AYAR["sustur"]
+    AYAR["sustur"] = not (AYAR["sustur"] or AYAR["sus"])
+    AYAR["sus"] = False
     await ayar_kaydet()
     if AYAR["sustur"]:
         await i.response.send_message("🔇 Susturuldum: sunucuda kimse benimle sohbet edemez. Filtreler çalışıyor, sana özelden yazabilirsin. Tekrar `/sustur` yazınca açılırım.", ephemeral=True)
