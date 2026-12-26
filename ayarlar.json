@@ -5,7 +5,7 @@
  "yapimci_serbest": false,
  "resim_filtre": true,
  "sustur": false,
- "sus": false,
+ "sus": true,
  "kufur_uyari": {
   "1579611805553131700:1460010050662830306": 9,
   "resim:1579611805553131700:1460010050662830306": 10,
