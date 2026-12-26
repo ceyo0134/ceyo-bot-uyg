@@ -1,8 +1,10 @@
 {
- "kisi": [],
+ "kisi": [
+  1460010050662830306
+ ],
  "rol": [],
  "model": true,
- "yapimci_serbest": false,
+ "yapimci_serbest": true,
  "resim_filtre": true,
  "sustur": false,
  "sus": false,
