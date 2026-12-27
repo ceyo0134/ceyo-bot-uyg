@@ -4,30 +4,18 @@ permissions: {}
 jobs:
   liste:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
     steps:
       - env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
         run: |
           python3 - <<'PY'
-          import json, os, time, urllib.error, urllib.request
-          def api(y, yontem="GET"):
-              for n in range(4):
-                  try:
-                      v = urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y, method=yontem,
-                          headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})).read()
-                      break
-                  except urllib.error.HTTPError as e:
-                      bekle = float(e.headers.get("Retry-After") or 5)
-                      print("HATA", yontem, e.code, "bekle", bekle)
-                      if e.code != 429 or bekle > 60 or n == 3:
-                          raise
-                      time.sleep(bekle + 1)
-              return json.loads(v) if v else None
-          g = api("/users/@me/guilds")
-          h = [x for x in g if x["name"].strip() == "Ceyo ile mobileciler"]
-          assert len(h) == 1 and len(g) == 3, (len(h), len(g))
-          assert [c["id"] for c in api(f"/guilds/{h[0]['id']}/channels") if c["type"] == 0] == ["1586427095737827381"]
-          api(f"/users/@me/guilds/{h[0]['id']}", "DELETE")
-          print("KALAN:", [x["name"] for x in api("/users/@me/guilds")])
+          import json, os, urllib.request
+          def api(y):
+              return json.load(urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y,
+                  headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})))
+          u = api("/oauth2/applications/@me")
+          app = u["id"]
+          print("UYE_IZNI:", bool(u.get("flags", 0) & (3 << 14)))
+          print("KOMUTLAR:", " ".join(sorted(c["name"] for c in api(f"/applications/{app}/commands"))))
           PY
