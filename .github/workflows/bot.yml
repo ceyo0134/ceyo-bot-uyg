@@ -26,25 +26,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: Kufur filtre modelini hazirla
-        continue-on-error: true
-        timeout-minutes: 10
+      - name: Modelleri arka planda hazirla (bot beklemez)
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers pillow
-          python -c "from transformers import pipeline; pipeline('text-classification', model='atasoglu/turkish-base-bert-uncased-offenseval2020_tr')"
-          python -c "from transformers import pipeline; pipeline('image-classification', model='Falconsai/nsfw_image_detection')"
-          python -c "from transformers import pipeline; pipeline('image-classification', model='AdamCodd/vit-base-nsfw-detector')"
-          python -c "from transformers import pipeline; pipeline('zero-shot-image-classification', model='openai/clip-vit-base-patch32')"
-      - name: Modeli hazirla
-        if: ${{ hashFiles('sustur') == '' }}
-        timeout-minutes: 25
-        run: |
-          hata() { echo "::error::$1: $(tail -c 600 /tmp/o.log | tr '\r\n' '  ')"; exit 1; }
-          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama >/tmp/o.log 2>&1 || hata docker
-          for n in $(seq 30); do curl -sf http://127.0.0.1:11434 >/dev/null && break; sleep 2; done
-          docker exec ollama ollama pull batiai/gemma4-26b:iq4 >/tmp/o.log 2>&1 || hata indirme
-          curl -sf http://127.0.0.1:11434/api/generate -d '{"model":"batiai/gemma4-26b:iq4","prompt":"Selam","stream":false,"think":false,"options":{"num_predict":10}}' >/tmp/o.log 2>&1 || hata model
+          echo "HAZIR_DIR=$RUNNER_TEMP/hazir" >> "$GITHUB_ENV"
+          export HAZIR_DIR="$RUNNER_TEMP/hazir"
+          nohup bash .github/scripts/modeller.sh > "$RUNNER_TEMP/modeller.log" 2>&1 < /dev/null &
       - name: Botu calistir
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
@@ -61,6 +47,9 @@ jobs:
             timeout $parca python bot.py || true
             if [ $((son - SECONDS)) -gt 10 ]; then sleep 10; else break; fi
           done
+      - name: Model kaydi
+        if: ${{ always() }}
+        run: tail -c 3000 "$RUNNER_TEMP/modeller.log" || true
       - name: Yeniden baslat (dongu)
         if: ${{ !cancelled() }}
         env:

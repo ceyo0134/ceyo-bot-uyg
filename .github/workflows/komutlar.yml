@@ -2,20 +2,19 @@ name: Komutlar
 on: workflow_dispatch
 permissions: {}
 jobs:
-  liste:
+  dene:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 25
     steps:
-      - env:
-          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.request
-          def api(y):
-              return json.load(urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y,
-                  headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})))
-          u = api("/oauth2/applications/@me")
-          app = u["id"]
-          print("UYE_IZNI:", bool(u.get("flags", 0) & (3 << 14)))
-          print("KOMUTLAR:", " ".join(sorted(c["name"] for c in api(f"/applications/{app}/commands"))))
-          PY
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q -r requirements.txt
+      - run: |
+          echo "HAZIR_DIR=$RUNNER_TEMP/hazir" >> "$GITHUB_ENV"
+          export HAZIR_DIR="$RUNNER_TEMP/hazir"
+          nohup bash .github/scripts/modeller.sh > "$RUNNER_TEMP/modeller.log" 2>&1 < /dev/null &
+      - run: |
+          for n in $(seq 240); do sleep 5; for a in filtre sohbet; do [ -e "$HAZIR_DIR/$a" ] && [ ! -e /tmp/$a ] && touch /tmp/$a && echo "SONUC $a hazir $((n*5)) sn"; done; [ -e /tmp/filtre ] && [ -e /tmp/sohbet ] && break; done
+          tail -c 1500 "$RUNNER_TEMP/modeller.log"
+          [ -e /tmp/filtre ] && [ -e /tmp/sohbet ]
