@@ -683,7 +683,8 @@ async def on_message(m):
     kt = kart_turu(m.content)
     if kt and link_serbest(m.author):  # deneme: sadece yapımcı ve yetkililer
         try:
-            await m.reply(file=await kart_dosyasi(kt, m.author, m.guild, kart_eki(m.guild, kt)), allowed_mentions=YOK)
+            ch = await kart_at(m.guild, m.author, kt, kart_eki(m.guild, kt), m.author.mention if kt == "gelen" else None)
+            await m.add_reaction("✅" if ch else "❌")
         except Exception as e:
             print("kart deneme hatasi:", type(e).__name__)
         return
@@ -1574,12 +1575,15 @@ async def atilma_bul(g, uid):
 
 
 async def kart_at(g, u, tur, ek, yazi=None):
+    """Kartı gelenler-gidenler kanalına atar, kanalı döndürür. Kanal yoksa ya da atılamadıysa None."""
     try:
         ch = await gg_kanali(g)
         if ch:
             await ch.send(yazi, file=await kart_dosyasi(tur, u, g, ek), allowed_mentions=discord.AllowedMentions(users=[u]))
+        return ch
     except Exception as e:
         print("kart hatasi:", type(e).__name__, e)
+        return None
 
 
 @client.event
@@ -1628,14 +1632,17 @@ def kart_eki(g, tur):
     return {"gelen": f"{g.member_count}. üye", "giden": f"{g.member_count} kişi kaldık", "atilan": "banlandı"}[tur]
 
 
-@mod("kart", "Gelen/giden kartını kendi profilinle gösterir (sadece sen görürsün)", tur="Hangi kart (boş = gelen)")
+@mod("kart", "Kendi profilinle deneme kartını gelenler-gidenler kanalına atar", tur="Hangi kart (boş = gelen)")
 @app_commands.choices(tur=[app_commands.Choice(name="Gelen", value="gelen"), app_commands.Choice(name="Giden", value="giden"),
                            app_commands.Choice(name="Banlanan / atılan", value="atilan")])
 async def kart_komutu(i: discord.Interaction, tur: Optional[app_commands.Choice[str]] = None):
     await i.response.defer(ephemeral=True)
     t = tur.value if tur else "gelen"
-    not_ = "" if intents.members else "⚠️ Server Members Intent kapalı: giren/çıkanı göremiyorum."
-    await i.followup.send(not_, file=await kart_dosyasi(t, i.user, i.guild, kart_eki(i.guild, t)), ephemeral=True)
+    ch = await kart_at(i.guild, i.user, t, kart_eki(i.guild, t), i.user.mention if t == "gelen" else None)
+    yaz = f"✅ Kart atıldı: {ch.mention}" if ch else "❌ Atamadım. gelenler-gidenler kanalı silindiyse `/sunucu_kur` yaz, duruyorsa izinlerime bak."
+    if not intents.members:
+        yaz += "\n⚠️ Server Members Intent kapalı: giren/çıkanı göremiyorum."
+    await i.followup.send(yaz, ephemeral=True)
 
 
 # ---------------- /sunucu_kur ----------------
