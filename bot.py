@@ -119,7 +119,7 @@ AZAR = ["Yapımcım ceyo0134 hakkında düzgün konuş, ayıp ediyorsun.", "ceyo
         "Beni yapan kişi hakkında böyle konuşamazsın, saygılı ol.", "ceyo0134 hakkında böyle konuşma, hiç hoş değil."]
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
-KOMUT_CEVABI = (f"Komutlarım: /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
+KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
                 f"/uyari-sifirla, /yavaslat, /kilitle, /kilit-ac, /rol-ver, /rol-al, /nick, /bilgi. "
                 f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum. "
                 f"Yapımcım beni etiketleyip 'sus' derse susarım, 'konuş' derse açılırım.")
@@ -911,6 +911,17 @@ MUTE_DK = 2  # her 3. küfürde bu kadar dakika susturulur
 UYARI_SAYISI = 3
 
 
+def yonetici_rolleri(g):
+    """Yönetici/moderatör yetkisi olan roller (@everyone ve bot rolleri hariç)."""
+    for r in g.roles:
+        p = r.permissions
+        if r.is_default() or r.managed:
+            continue
+        if (p.administrator or p.manage_guild or p.moderate_members or p.manage_messages
+                or p.kick_members or p.ban_members):
+            yield r
+
+
 async def yonetici_kanali(g, ad, anahtar, konu):
     """Sadece yöneticiler/moderatörler (ve yapımcı) görebilen kanal. Yoksa botun kendisi açar."""
     kid = AYAR["kanal"].get(anahtar)
@@ -919,13 +930,8 @@ async def yonetici_kanali(g, ad, anahtar, konu):
         return ch
     ow = {g.default_role: discord.PermissionOverwrite(view_channel=False),
           g.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)}
-    for r in g.roles:
-        p = r.permissions
-        if r.is_default() or r.managed:
-            continue
-        if (p.administrator or p.manage_guild or p.moderate_members or p.manage_messages
-                or p.kick_members or p.ban_members):
-            ow[r] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
+    for r in yonetici_rolleri(g):
+        ow[r] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
     sahip = g.get_member(OWNER_ID) if OWNER_ID else None
     if sahip:
         ow[sahip] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
@@ -1314,6 +1320,131 @@ async def bot_test(i: discord.Interaction):
     except Exception as e:
         return await i.followup.send(f"❌ Kanal açılamadı ({type(e).__name__}). Botta Kanalları Yönet izni var mı?", ephemeral=True)
     await i.followup.send(f"✅ Test kanalı: {ch.mention} (sadece yöneticiler görebilir)", ephemeral=True)
+
+
+# ---------------- /sunucu_kur ----------------
+# (kategori, [(ad, tür, izin, konu, aynı sayılan adlar)])
+# tür: yazi/ses - izin: acik = herkes yazar, oku = herkes okur sadece yöneticiler yazar, gizli = sadece yöneticiler görür
+SUNUCU_PLANI = [
+    ("📌 BİLGİ", [
+        ("📜│kurallar", "yazi", "oku", "Sunucu kuralları", ("kurallar", "kural", "rules")),
+        ("📢│duyurular", "yazi", "oku", "Duyurular", ("duyurular", "duyuru", "announcements")),
+        ("youtube", "yazi", "oku", "Yeni videolar buraya düşer", ("youtube",)),
+    ]),
+    ("💬 SOHBET", [
+        ("💬│sohbet", "yazi", "acik", "Genel sohbet", ("sohbet", "genelsohbet", "genel", "general", "chat")),
+        ("📷│resim-video", "yazi", "acik", "Resim ve video paylaşımı", ("resimvideo", "resim", "resimler", "medya", "foto")),
+        ("🤖│bot-komut", "yazi", "acik", "Bot komutları", ("botkomut", "botkomutlari", "botkomutlar", "komut", "komutlar")),
+    ]),
+    ("🎮 OYUN", [
+        ("🎮│oyun-sohbet", "yazi", "acik", "Oyun muhabbeti", ("oyunsohbet", "oyun", "oyunlar")),
+    ]),
+    ("🔊 SES", [
+        ("🔊 Sohbet 1", "ses", "acik", None, ("sohbet1", "sohbet", "genel", "general")),
+        ("🔊 Sohbet 2", "ses", "acik", None, ("sohbet2",)),
+        ("🎮 Oyun", "ses", "acik", None, ("oyun", "oyunodasi")),
+    ]),
+    ("🔒 YÖNETİM", [
+        ("🔒│yönetici-sohbet", "yazi", "gizli", "Sadece yöneticiler görebilir", ("yoneticisohbet", "yonetici", "yetkilisohbet")),
+    ]),
+]
+KURULUM_KILIT = asyncio.Lock()
+
+
+def kurallar_yazisi():
+    return ("# 📜 Sunucu Kuralları\n"
+            "**1.** Herkese saygılı ol; hakaret, ırkçılık ve kavga yasak.\n"
+            f"**2.** Ağır küfür yasak: mesaj silinir, her {UYARI_SAYISI}. uyarıda {MUTE_DK} dakika susturulursun.\n"
+            f"**3.** +18 / müstehcen içerik yasak: silinir, her {UYARI_SAYISI}. seferde {RESIM_MUTE_DK} dakika susturulursun.\n"
+            "**4.** Spam ve flood yapma, boş yere kimseyi etiketleme.\n"
+            "**5.** İzinsiz reklam ve sunucu linki paylaşma.\n"
+            "**6.** Kimsenin kişisel bilgisini (isim, adres, numara, fotoğraf) paylaşma.\n"
+            "**7.** Kanalları konusuna uygun kullan.\n"
+            "**8.** Yöneticilerin uyarılarına uy; bir sorun olursa onlara yaz.\n\n"
+            "Sunucuda kalan herkes bu kuralları kabul etmiş sayılır. İyi eğlenceler! 🎉")
+
+
+def sade_ad(ad):
+    """Emoji, tire ve Türkçe harf farkını yok sayar: '📜│Kurallar' -> 'kurallar'"""
+    ad = ad.replace("İ", "i").replace("I", "i").lower().translate(str.maketrans("ıçğöşü", "icgosu"))
+    return re.sub(r"[^a-z0-9]", "", ad)
+
+
+def kurulum_izinleri(g, izin):
+    if izin == "acik":
+        return {}
+    if izin == "gizli":
+        herkes, yonetici = {"view_channel": False}, {"view_channel": True, "send_messages": True, "read_message_history": True}
+    else:
+        herkes = {"send_messages": False, "send_messages_in_threads": False,
+                  "create_public_threads": False, "create_private_threads": False}
+        yonetici = {"view_channel": True, **{k: True for k in herkes}}
+    # Discord, botta olmayan bir izni kanala yazdırmaz; onları atla
+    bende = g.me.guild_permissions
+    sec = lambda d: discord.PermissionOverwrite(**{k: v for k, v in d.items() if getattr(bende, k)})
+    ow = {g.default_role: sec(herkes), g.me: sec(yonetici)}
+    for r in yonetici_rolleri(g):
+        ow[r] = sec(yonetici)
+    sahip = g.get_member(OWNER_ID) if OWNER_ID else None
+    if sahip:
+        ow[sahip] = sec(yonetici)
+    return ow
+
+
+async def sunucuyu_kur(g, neden):
+    """Eksik kanalları açar. Var olan hiçbir kanalı silmez, izinlerini değiştirmez."""
+    yeni, vardi, hata = [], [], []
+    kullanilan = set()  # aynı eski kanal iki farklı kanalın yerine sayılmasın
+    for kat_ad, kanallar in SUNUCU_PLANI:
+        kat = next((c for c in g.categories if sade_ad(c.name) == sade_ad(kat_ad)), None)
+        for ad, tur, izin, konu, adlar in kanallar:
+            havuz = g.voice_channels if tur == "ses" else g.text_channels
+            ch = next((c for a in adlar for c in havuz if sade_ad(c.name) == a and c.id not in kullanilan), None)
+            if ch:
+                vardi.append(ch)
+            else:
+                try:
+                    if kat is None:
+                        kat = await g.create_category(kat_ad, reason=neden)
+                    ow = kurulum_izinleri(g, izin)
+                    if tur == "ses":
+                        ch = await g.create_voice_channel(ad, category=kat, overwrites=ow, reason=neden)
+                    else:
+                        ch = await g.create_text_channel(ad, category=kat, overwrites=ow, topic=konu, reason=neden)
+                    yeni.append(ch)
+                except discord.HTTPException as e:
+                    print("kurulum hatasi:", ad, type(e).__name__, e.code)
+                    hata.append(ad)
+                    continue
+            kullanilan.add(ch.id)
+            if adlar[0] == "kurallar":
+                try:  # kanal boşsa kuralları yaz; doluysa dokunma
+                    if not [m async for m in ch.history(limit=1)]:
+                        await ch.send(kurallar_yazisi(), allowed_mentions=YOK)
+                except discord.HTTPException as e:
+                    print("kural yazma hatasi:", type(e).__name__, e.code)
+                    hata.append("kurallar yazısı")
+    return yeni, vardi, hata
+
+
+@mod("sunucu_kur", "Sunucuyu kurar: kurallar, duyurular, sohbet, ses kanalları (var olanlara dokunmaz)")
+async def sunucu_kur(i: discord.Interaction):
+    await i.response.defer(ephemeral=True, thinking=True)
+    if not i.guild.me.guild_permissions.manage_channels:
+        return await i.followup.send("❌ Bende **Kanalları Yönet** izni yok. Bot rolüne bu izni verip tekrar dene.", ephemeral=True)
+    if KURULUM_KILIT.locked():
+        return await i.followup.send("⏳ Kurulum zaten sürüyor, biraz bekle.", ephemeral=True)
+    async with KURULUM_KILIT:
+        yeni, vardi, hata = await sunucuyu_kur(i.guild, f"{i.user}: /sunucu_kur")
+    yaz = "✅ **Sunucu kuruldu!**\n" if not hata else "⚠️ **Kurulum eksik kaldı.**\n"
+    if yeni:
+        yaz += "Yeni açılanlar: " + " ".join(c.mention for c in yeni) + "\n"
+    if vardi:
+        yaz += "Zaten vardı, dokunmadım: " + " ".join(c.mention for c in vardi) + "\n"
+    if hata:
+        yaz += "Yapılamadı: " + ", ".join(hata) + " (izinlerimi kontrol edip tekrar `/sunucu_kur` yaz)\n"
+    yaz += "Yeni açılan kurallar, duyurular ve youtube kanallarını herkes okur, sadece yöneticiler yazar."
+    await i.followup.send(yaz[:1900], ephemeral=True)
 
 
 @mod("sustur", "Botun sunucuda sohbetini kapatır/açar (filtreler çalışmaya devam eder)")
