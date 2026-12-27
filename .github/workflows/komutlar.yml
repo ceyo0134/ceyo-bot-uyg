@@ -14,6 +14,8 @@ jobs:
           def api(y):
               return json.load(urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y,
                   headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})))
-          app = api("/oauth2/applications/@me")["id"]
+          u = api("/oauth2/applications/@me")
+          app = u["id"]
+          print("DAVET:", app, "herkese_acik:", u.get("bot_public"), "kod_ister:", u.get("bot_require_code_grant"), "sunucu_sayisi:", len(api("/users/@me/guilds")))
           print("KOMUTLAR:", " ".join(sorted(c["name"] for c in api(f"/applications/{app}/commands"))))
           PY
