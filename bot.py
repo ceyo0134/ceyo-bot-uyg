@@ -1350,6 +1350,64 @@ SUNUCU_PLANI = [
 ]
 KURULUM_KILIT = asyncio.Lock()
 
+_MOD_IZIN = ("view_audit_log", "manage_messages", "moderate_members", "kick_members", "manage_nicknames",
+             "mute_members", "deafen_members", "move_members", "manage_threads")
+# yüksekten düşüğe: (ad, renk, izinler, aynı sayılan adlar)
+ROL_PLANI = [
+    ("👑 Kurucu", 0xF1C40F, ("administrator",), ("kurucu", "owner", "sahip", "founder")),
+    ("🛡️ Yönetici", 0xE74C3C, _MOD_IZIN + ("ban_members", "manage_guild", "manage_channels", "mention_everyone"),
+     ("yonetici", "admin", "yoneticiler")),
+    ("🔨 Moderatör", 0x3498DB, _MOD_IZIN, ("moderator", "mod", "moderatorler")),
+]
+
+
+async def rolleri_kur(g, neden):
+    """Eksik yönetim rollerini açar ve sıraya koyar. Var olan rollerin izinlerini değiştirmez."""
+    yeni, vardi, hata, ekip = [], [], [], []
+    mevcut = await g.fetch_roles()
+    bende = g.me.guild_permissions
+    for ad, renk, izinler, adlar in ROL_PLANI:
+        rol = next((r for a in adlar for r in mevcut if not r.managed and sade_ad(r.name) == a), None)
+        if rol:
+            vardi.append(rol)
+        else:
+            izin = discord.Permissions(**{k: True for k in izinler if getattr(bende, k)})  # bot sadece kendinde olanı verebilir
+            try:
+                rol = await g.create_role(name=ad, colour=discord.Colour(renk), permissions=izin, hoist=True, reason=neden)
+                yeni.append(rol)
+            except discord.HTTPException as e:
+                print("rol hatasi:", ad, type(e).__name__, e.code)
+                hata.append(ad)
+        ekip.append(rol)
+    if yeni:
+        try:
+            tepe = g.me.top_role.id
+            sirali = sorted(await g.fetch_roles())
+            sinir = next(n for n, r in enumerate(sirali) if r.id == tepe)
+            alt = [r for r in sirali[:sinir] if not r.is_default() and r not in yeni]
+            eski_yetkili = [r for r in yonetici_rolleri(g) if r in alt]
+            ust = None
+            for rol in ekip:
+                if rol in yeni:
+                    yer = alt.index(ust) if ust in alt else len(alt)
+                    if rol is not ekip[0]:  # eski yetkili rollerin üstüne çıkma
+                        yer = min([yer] + [alt.index(r) for r in eski_yetkili])
+                    alt.insert(yer, rol)
+                ust = rol or ust
+            await g.edit_role_positions({r: n for n, r in enumerate(alt, 1)}, reason=neden)
+        except (discord.HTTPException, StopIteration) as e:
+            print("rol sirasi hatasi:", type(e).__name__)
+            hata.append("rol sırası")
+        for anahtar in (str(g.id), f"test:{g.id}"):  # botun kendi yönetici kanallarını yeni roller de görsün
+            ch = g.get_channel(AYAR["kanal"].get(anahtar) or 0)
+            for rol in yeni if ch else ():
+                try:
+                    await ch.set_permissions(rol, view_channel=True, send_messages=True, read_message_history=True, reason=neden)
+                except discord.HTTPException as e:
+                    print("kanal izni hatasi:", type(e).__name__, e.code)
+                    hata.append(f"{rol.name} için {ch.name} izni")
+    return yeni, vardi, hata
+
 
 def kurallar_yazisi():
     return ("# 📜 Sunucu Kuralları\n"
@@ -1370,7 +1428,7 @@ def sade_ad(ad):
     return re.sub(r"[^a-z0-9]", "", ad)
 
 
-def kurulum_izinleri(g, izin):
+def kurulum_izinleri(g, izin, ek_roller=()):
     if izin == "acik":
         return {}
     if izin == "gizli":
@@ -1383,15 +1441,17 @@ def kurulum_izinleri(g, izin):
     bende = g.me.guild_permissions
     sec = lambda d: discord.PermissionOverwrite(**{k: v for k, v in d.items() if getattr(bende, k)})
     ow = {g.default_role: sec(herkes), g.me: sec(yonetici)}
-    for r in yonetici_rolleri(g):
-        ow[r] = sec(yonetici)
+    for r in {*yonetici_rolleri(g), *ek_roller}:  # yeni roller henüz önbellekte olmayabilir
+        p = r.permissions
+        if izin == "gizli" or p.administrator or p.manage_guild or r.name in (ROL_PLANI[0][0], ROL_PLANI[1][0]):  # moderatör kurallara/duyurulara yazamaz
+            ow[r] = sec(yonetici)
     sahip = g.get_member(OWNER_ID) if OWNER_ID else None
     if sahip:
         ow[sahip] = sec(yonetici)
     return ow
 
 
-async def sunucuyu_kur(g, neden):
+async def sunucuyu_kur(g, neden, ek_roller=()):
     """Eksik kanalları açar. Var olan hiçbir kanalı silmez, izinlerini değiştirmez."""
     yeni, vardi, hata = [], [], []
     kullanilan = set()  # aynı eski kanal iki farklı kanalın yerine sayılmasın
@@ -1406,7 +1466,7 @@ async def sunucuyu_kur(g, neden):
                 try:
                     if kat is None:
                         kat = await g.create_category(kat_ad, reason=neden)
-                    ow = kurulum_izinleri(g, izin)
+                    ow = kurulum_izinleri(g, izin, ek_roller)
                     if tur == "ses":
                         ch = await g.create_voice_channel(ad, category=kat, overwrites=ow, reason=neden)
                     else:
@@ -1427,7 +1487,7 @@ async def sunucuyu_kur(g, neden):
     return yeni, vardi, hata
 
 
-@mod("sunucu_kur", "Sunucuyu kurar: kurallar, duyurular, sohbet, ses kanalları (var olanlara dokunmaz)")
+@mod("sunucu_kur", "Sunucuyu kurar: roller, kurallar, sohbet, ses kanalları (var olanlara dokunmaz)")
 async def sunucu_kur(i: discord.Interaction):
     await i.response.defer(ephemeral=True, thinking=True)
     if not i.guild.me.guild_permissions.manage_channels:
@@ -1435,16 +1495,33 @@ async def sunucu_kur(i: discord.Interaction):
     if KURULUM_KILIT.locked():
         return await i.followup.send("⏳ Kurulum zaten sürüyor, biraz bekle.", ephemeral=True)
     async with KURULUM_KILIT:
-        yeni, vardi, hata = await sunucuyu_kur(i.guild, f"{i.user}: /sunucu_kur")
+        neden = f"{i.user}: /sunucu_kur"
+        if i.guild.me.guild_permissions.manage_roles:
+            r_yeni, r_vardi, r_hata = await rolleri_kur(i.guild, neden)
+        else:
+            r_yeni, r_vardi, r_hata = [], [], ["roller (bende Rolleri Yönet izni yok)"]
+        kurucu = next((r for r in r_yeni if r.name == ROL_PLANI[0][0]), None)
+        if kurucu and i.user.id == i.guild.owner_id:  # sadece gerçek sunucu sahibine verilir
+            try:
+                await i.user.add_roles(kurucu, reason=neden)
+            except discord.HTTPException as e:
+                print("kurucu verme hatasi:", type(e).__name__, e.code)
+                r_hata.append("sana Kurucu rolü verme")
+        yeni, vardi, hata = await sunucuyu_kur(i.guild, neden, r_yeni)
+        hata = r_hata + hata
     yaz = "✅ **Sunucu kuruldu!**\n" if not hata else "⚠️ **Kurulum eksik kaldı.**\n"
+    if r_yeni:
+        yaz += "Yeni roller: " + " ".join(r.mention for r in r_yeni) + "\n"
+    if r_vardi:
+        yaz += "Zaten olan roller: " + " ".join(r.mention for r in r_vardi) + "\n"
     if yeni:
         yaz += "Yeni açılanlar: " + " ".join(c.mention for c in yeni) + "\n"
     if vardi:
         yaz += "Zaten vardı, dokunmadım: " + " ".join(c.mention for c in vardi) + "\n"
     if hata:
         yaz += "Yapılamadı: " + ", ".join(hata) + " (izinlerimi kontrol edip tekrar `/sunucu_kur` yaz)\n"
-    yaz += "Yeni açılan kurallar, duyurular ve youtube kanallarını herkes okur, sadece yöneticiler yazar."
-    await i.followup.send(yaz[:1900], ephemeral=True)
+    yaz += "Yeni açılan kurallar, duyurular ve youtube kanallarını herkes okur, sadece kurucu ve yöneticiler yazar."
+    await i.followup.send(yaz[:1900], ephemeral=True, allowed_mentions=YOK)
 
 
 @mod("sustur", "Botun sunucuda sohbetini kapatır/açar (filtreler çalışmaya devam eder)")
