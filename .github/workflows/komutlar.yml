@@ -4,16 +4,25 @@ permissions: {}
 jobs:
   liste:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request
+          import json, os, time, urllib.error, urllib.request
           def api(y, yontem="GET"):
-              v = urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y, method=yontem,
-                  headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})).read()
+              for n in range(4):
+                  try:
+                      v = urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y, method=yontem,
+                          headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})).read()
+                      break
+                  except urllib.error.HTTPError as e:
+                      bekle = float(e.headers.get("Retry-After") or 5)
+                      print("HATA", yontem, e.code, "bekle", bekle)
+                      if e.code != 429 or bekle > 60 or n == 3:
+                          raise
+                      time.sleep(bekle + 1)
               return json.loads(v) if v else None
           g = api("/users/@me/guilds")
           h = [x for x in g if x["name"].strip() == "Ceyo ile mobileciler"]
