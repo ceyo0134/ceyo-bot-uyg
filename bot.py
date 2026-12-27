@@ -21,6 +21,7 @@ AYAR_DOSYA = "ayarlar.json"
 AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_filtre": True, "sustur": False, "sus": False,  # sus: yapımcı "@ceyobot sus" dedi, özel dahil tam sessiz; kisi/rol: küfür serbest olanların id'leri
         "kufur_uyari": {},  # "sunucu:kisi" -> küfür uyarı sayısı
         "kapali": [],  # botun devre dışı olduğu sunucu id'leri (filtre ve sohbet çalışmaz)
+        "kilit": {},  # kilitli kanal id -> {hedef id: [yazma, alt başlıkta yazma]} kilitten önceki izinler
         "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
 
@@ -121,7 +122,7 @@ AZAR = ["Yapımcım ceyo0134 hakkında düzgün konuş, ayıp ediyorsun.", "ceyo
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
 KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /devre_disi_kal, /devreye_gir, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
-                f"/uyari-sifirla, /yavaslat, /kilitle, /kilit-ac, /rol-ver, /rol-al, /nick, /bilgi. "
+                f"/uyari-sifirla, /yavaslat, /c_lock, /c_unlock, /rol-ver, /rol-al, /nick, /bilgi. "
                 f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum. "
                 f"Yapımcım beni etiketleyip 'sus' derse susarım, 'konuş' derse açılırım.")
 
@@ -1303,12 +1304,96 @@ async def yavaslat(i: discord.Interaction, saniye: app_commands.Range[int, 0, 21
     await i.response.send_message("🐢 Yavaş mod kapatıldı." if not saniye else f"🐢 Yavaş mod: {saniye} sn.")
 
 
+KILIT_IZIN = ("send_messages", "send_messages_in_threads")
+KANAL_KILIT = asyncio.Lock()
+
+
+async def izin_hedefleri(ch):
+    """Kanalda özel izni olan rol/kişiler: id -> (hedef, izin). Önbellekte olmayan üyeleri Discord'dan çeker."""
+    sonuc = {}
+    for t, ow in ch.overwrites.items():
+        if isinstance(t, discord.Object):
+            try:
+                t = await ch.guild.fetch_member(t.id)
+            except discord.NotFound:  # silinmiş rol ya da sunucudan çıkmış kişi
+                continue
+        sonuc[t.id] = (t, ow)
+    return sonuc
+
+
+async def kanali_kilitle(ch, neden):
+    """Kimse yazamaz. Eski izinler saklanır, açılınca aynen geri gelir. Zaten kilitliyse False."""
+    if str(ch.id) in AYAR["kilit"]:
+        return False
+    g = ch.guild
+    izinli = [k for k in KILIT_IZIN if getattr(ch.permissions_for(g.me), k)]  # bot kendinde olmayanı değiştiremez
+    hedefler = [t for t, ow in (await izin_hedefleri(ch)).values()
+                if t.id not in (g.id, g.me.id) and any(getattr(ow, k) for k in KILIT_IZIN)]  # özel yazma izni olanlar
+    hedefler = [g.me, g.default_role] + hedefler  # önce bot: kendi iznini kaybederse kilidi açamaz
+    eski = {str(t.id): [getattr(ch.overwrites_for(t), k) for k in KILIT_IZIN] for t in hedefler}
+    AYAR["kilit"][str(ch.id)] = eski
+    try:
+        for t in hedefler:
+            ow = ch.overwrites_for(t)
+            ow.update(**{k: t.id == g.me.id for k in izinli})
+            await ch.set_permissions(t, overwrite=ow, reason=neden)
+    except Exception:
+        try:
+            await kilidi_ac(ch, neden)  # yarım kalmasın
+        except discord.HTTPException as e:
+            print("kilit geri alma hatasi:", type(e).__name__)
+        raise
+    await ayar_kaydet()
+    return True
+
+
+async def kilidi_ac(ch, neden):
+    g = ch.guild
+    eski = AYAR["kilit"].get(str(ch.id)) or {str(g.id): [None, None]}
+    mevcut = {k: t for k, (t, _) in (await izin_hedefleri(ch)).items()}
+    mevcut[g.id] = g.default_role
+    izinli = [k for k in KILIT_IZIN if getattr(ch.permissions_for(g.me), k)]
+    for tid in sorted(eski, key=lambda x: int(x) == g.me.id):  # botun kendi izni en son
+        t = mevcut.get(int(tid))
+        if t is None:  # rol/kişi silinmiş
+            continue
+        ow = ch.overwrites_for(t)
+        ow.update(**{k: v for k, v in zip(KILIT_IZIN, eski[tid]) if k in izinli})
+        try:
+            await ch.set_permissions(t, overwrite=None if ow.is_empty() else ow, reason=neden)
+        except discord.NotFound:  # silinecek izin zaten yok
+            pass
+    AYAR["kilit"].pop(str(ch.id), None)
+    await ayar_kaydet()
+
+
 async def _kilit(i, kilitli):
-    rol = i.guild.default_role
-    ow = i.channel.overwrites_for(rol)
-    ow.send_messages = False if kilitli else None
-    await i.channel.set_permissions(rol, overwrite=ow, reason=f"{i.user}")
-    await i.response.send_message("🔒 Kanal kilitlendi." if kilitli else "🔓 Kanal açıldı.")
+    if not isinstance(i.channel, (discord.TextChannel, discord.VoiceChannel, discord.StageChannel)):
+        return await i.response.send_message("Bunu alt başlıkta değil, kanalın kendisinde yaz.", ephemeral=True)
+    await i.response.defer()
+    async with KANAL_KILIT:
+        try:
+            if not kilitli:
+                await kilidi_ac(i.channel, f"{i.user}")
+                yaz = "🔓 Kanal açıldı."
+            elif await kanali_kilitle(i.channel, f"{i.user}"):
+                yaz = "🔒 Kanal kilitlendi, kimse yazamaz. Açmak için `/c_unlock`."
+            else:
+                yaz = "🔒 Kanal zaten kilitli. Açmak için `/c_unlock`."
+        except discord.HTTPException as e:
+            print("kilit hatasi:", type(e).__name__, e.code)
+            yaz = "❌ Yapamadım. Botta **Rolleri Yönet** ve **Kanalları Yönet** izni var mı?"
+    await i.followup.send(yaz)
+
+
+@mod("c_lock", "Bu kanalı kilitler, kimse yazamaz")
+async def c_lock(i: discord.Interaction):
+    await _kilit(i, True)
+
+
+@mod("c_unlock", "Bu kanalın kilidini açar, eski izinler geri gelir")
+async def c_unlock(i: discord.Interaction):
+    await _kilit(i, False)
 
 
 @mod("kilitle", "Kanalı herkese yazmaya kapatır")
