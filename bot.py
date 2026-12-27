@@ -22,6 +22,7 @@ AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_fi
         "kufur_uyari": {},  # "sunucu:kisi" -> küfür uyarı sayısı
         "kapali": [],  # botun devre dışı olduğu sunucu id'leri (filtre ve sohbet çalışmaz)
         "kilit": {},  # kilitli kanal id -> {hedef id: [yazma, alt başlıkta yazma]} kilitten önceki izinler
+        "gelen_giden": {},  # sunucu id -> gelenler-gidenler kanalı id
         "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
 
@@ -81,6 +82,7 @@ ayar_yukle()
 
 intents = discord.Intents.default()
 intents.message_content = os.environ.get("MC_KAPALI") != "1"  # Developer Portal'da açık değilse otomatik kapanır
+intents.members = os.environ.get("UYE_KAPALI") != "1"  # Server Members Intent: giren/çıkanı görmek için
 client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
 
@@ -121,7 +123,7 @@ AZAR = ["Yapımcım ceyo0134 hakkında düzgün konuş, ayıp ediyorsun.", "ceyo
         "Beni yapan kişi hakkında böyle konuşamazsın, saygılı ol.", "ceyo0134 hakkında böyle konuşma, hiç hoş değil."]
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
-KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /devre_disi_kal, /devreye_gir, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
+KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /kart_dene, /devre_disi_kal, /devreye_gir, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
                 f"/uyari-sifirla, /yavaslat, /c_lock, /c_unlock, /rol-ver, /rol-al, /nick, /bilgi. "
                 f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum. "
                 f"Yapımcım beni etiketleyip 'sus' derse susarım, 'konuş' derse açılırım.")
@@ -1276,6 +1278,7 @@ async def unmute(i: discord.Interaction, uye: discord.Member):
 async def kick(i: discord.Interaction, uye: discord.Member, sebep: str = "Sebep yok"):
     if await korumali(i, uye):
         return
+    ATILAN[(i.guild_id, uye.id)] = (time.time(), "atıldı")
     await uye.kick(reason=f"{i.user}: {sebep}"[:500])
     await i.response.send_message(f"👢 **{uye.display_name}** atıldı. Sebep: {sebep}")
 
@@ -1288,6 +1291,7 @@ async def ban(i: discord.Interaction, kisi: discord.User, sebep: str = "Sebep yo
         return
     bitis = int(time.time() + dakika * 60) if dakika else 0
     neden = f"{i.user}: {sebep[:300]}" + (f" [bitis:{bitis}]" if bitis else "")
+    ATILAN[(i.guild_id, kisi.id)] = (time.time(), "banlandı")
     await i.guild.ban(kisi, reason=neden, delete_message_seconds=mesaj_sil * 86400)
     ek = ""
     if bitis:
@@ -1483,6 +1487,124 @@ async def bot_test(i: discord.Interaction):
     await i.followup.send(f"✅ Test kanalı: {ch.mention} (sadece yöneticiler görebilir)", ephemeral=True)
 
 
+# ---------------- gelenler-gidenler ----------------
+GG_KILIT = asyncio.Lock()
+KART_SIRA = asyncio.Semaphore(1)
+ATILAN = {}  # (sunucu, kişi) -> (zaman, "banlandı"/"atıldı"): botun kendi /ban ve /kick'i
+
+
+async def gg_kanali(g, zorla=False):
+    """Herkesin gördüğü, sadece botun yazdığı kanal. Yoksa açar. Elle silindiyse /sunucu_kur yazılana kadar açılmaz."""
+    async with GG_KILIT:
+        kid = AYAR["gelen_giden"].get(str(g.id))
+        ch = g.get_channel(kid) if kid else None
+        if ch or (kid and not zorla):
+            return ch
+        ch = next((c for c in g.text_channels if sade_ad(c.name) in ("gelenlergidenler", "gelengiden")), None)
+        if ch is None:
+            bende = g.me.guild_permissions
+            sec = lambda d: discord.PermissionOverwrite(**{k: v for k, v in d.items() if getattr(bende, k)})
+            ow = {g.default_role: sec({"view_channel": True, "read_message_history": True, "send_messages": False,
+                                       "send_messages_in_threads": False, "create_public_threads": False,
+                                       "create_private_threads": False}),
+                  g.me: sec({"view_channel": True, "send_messages": True, "attach_files": True, "read_message_history": True})}
+            kat = next((c for c in g.categories if sade_ad(c.name) == "bilgi"), None)
+            ch = await g.create_text_channel("gelenler-gidenler", overwrites=ow, category=kat,
+                                             topic="Sunucuya girenler ve çıkanlar", reason="Gelen/giden kartları")
+        AYAR["gelen_giden"][str(g.id)] = ch.id
+        await ayar_kaydet()
+        return ch
+
+
+async def kart_dosyasi(tur, u, g, ek):
+    import io
+    import kart
+    try:
+        profil = await asyncio.wait_for(u.display_avatar.replace(size=256, format="png").read(), 15)
+    except Exception as e:
+        print("profil hatasi:", type(e).__name__)
+        profil = None
+    isim = kart.okunur(u.display_name) or kart.okunur(u.name, "Yeni üye")
+    sunucu = kart.okunur(g.name)
+    async with KART_SIRA:
+        veri = await asyncio.to_thread(kart.kart_ciz, tur, isim, f"{sunucu}  •  {ek}" if sunucu else ek, profil, u.id)
+    return discord.File(io.BytesIO(veri), filename=f"{tur}.png")
+
+
+async def atilma_bul(g, uid):
+    """Kişi banlandı/atıldıysa "banlandı"/"atıldı", kendi çıktıysa None."""
+    simdi = discord.utils.utcnow()
+    for _ in range(3):  # denetim kaydı birkaç saniye geç düşebiliyor
+        await asyncio.sleep(2)
+        z, durum = ATILAN.pop((g.id, uid), (0, None))
+        if durum and time.time() - z < 60:
+            return durum
+        try:
+            await g.fetch_ban(discord.Object(id=uid))
+            return "banlandı"
+        except discord.HTTPException:
+            pass
+        try:
+            async for k in g.audit_logs(limit=10, action=discord.AuditLogAction.kick):
+                if k.target and k.target.id == uid and k.created_at > simdi - datetime.timedelta(seconds=15):
+                    return "atıldı"
+        except discord.HTTPException as e:
+            print("denetim kaydi okunamadi:", type(e).__name__)
+            break
+    return None
+
+
+async def kart_at(g, u, tur, ek, yazi=None):
+    try:
+        ch = await gg_kanali(g)
+        if ch:
+            await ch.send(yazi, file=await kart_dosyasi(tur, u, g, ek), allowed_mentions=discord.AllowedMentions(users=[u]))
+    except Exception as e:
+        print("kart hatasi:", type(e).__name__, e)
+
+
+@client.event
+async def on_member_join(u):
+    if u.bot or devre_disi(u.guild):
+        return
+    await kart_at(u.guild, u, "gelen", f"{u.guild.member_count}. üye", u.mention)
+
+
+@client.event
+async def on_raw_member_remove(p):
+    g, u = client.get_guild(p.guild_id), p.user
+    if g is None or u.bot or u.id == client.user.id or devre_disi(g):
+        return
+    durum = await atilma_bul(g, u.id)
+    if durum:
+        await kart_at(g, u, "atilan", durum)
+    else:
+        await kart_at(g, u, "giden", f"{g.member_count} kişi kaldık")
+
+
+async def uye_izni_bekle():
+    """Server Members Intent kapalıyken açıldıysak, ayar açılınca kendini yeniden başlatır."""
+    while True:
+        await asyncio.sleep(120)
+        try:
+            f = (await client.application_info()).flags
+            if f.gateway_guild_members or f.gateway_guild_members_limited:
+                print("Server Members Intent acilmis, yeniden baslatiliyor")
+                os.execve(sys.executable, [sys.executable] + sys.argv, {k: v for k, v in os.environ.items() if k != "UYE_KAPALI"})
+        except discord.HTTPException as e:
+            print("intent kontrol hatasi:", type(e).__name__)
+
+
+@mod("kart_dene", "Gelen/giden kartını kendi profilinle gösterir (sadece sen görürsün)", tur="Hangi kart")
+@app_commands.choices(tur=[app_commands.Choice(name="Gelen", value="gelen"), app_commands.Choice(name="Giden", value="giden"),
+                           app_commands.Choice(name="Banlanan / atılan", value="atilan")])
+async def kart_dene(i: discord.Interaction, tur: app_commands.Choice[str]):
+    await i.response.defer(ephemeral=True)
+    ek = {"gelen": f"{i.guild.member_count}. üye", "giden": f"{i.guild.member_count} kişi kaldık", "atilan": "banlandı"}[tur.value]
+    not_ = "" if intents.members else "⚠️ Server Members Intent kapalı: giren/çıkanı göremiyorum."
+    await i.followup.send(not_, file=await kart_dosyasi(tur.value, i.user, i.guild, ek), ephemeral=True)
+
+
 # ---------------- /sunucu_kur ----------------
 # (kategori, [(ad, tür, izin, konu, aynı sayılan adlar)])
 # tür: yazi/ses - izin: acik = herkes yazar, oku = herkes okur sadece yöneticiler yazar, gizli = sadece yöneticiler görür
@@ -1670,6 +1792,13 @@ async def sunucu_kur(i: discord.Interaction):
                 r_hata.append("sana Kurucu rolü verme")
         yeni, vardi, hata = await sunucuyu_kur(i.guild, neden, r_yeni)
         hata = r_hata + hata
+        try:
+            onceki = AYAR["gelen_giden"].get(str(i.guild_id))
+            gg = await gg_kanali(i.guild, zorla=True)
+            (vardi if onceki == gg.id else yeni).append(gg)
+        except discord.HTTPException as e:
+            print("gelen-giden kanali hatasi:", type(e).__name__, e.code)
+            hata.append("gelenler-gidenler")
     yaz = "✅ **Sunucu kuruldu!**\n" if not hata else "⚠️ **Kurulum eksik kaldı.**\n"
     if r_yeni:
         yaz += "Yeni roller: " + " ".join(r.mention for r in r_yeni) + "\n"
@@ -1728,6 +1857,16 @@ async def on_ready():
     if _taradi:
         return
     _taradi = True
+    print("uye izni:", "acik" if intents.members else "KAPALI")
+    if not intents.members:
+        t = asyncio.create_task(uye_izni_bekle())
+        GOREVLER.add(t)
+    for g in client.guilds:
+        try:
+            ch = await gg_kanali(g)
+            print("gelen-giden kanali:", "hazir" if ch else "silinmis")
+        except Exception as e:
+            print("gelen-giden kanali acilamadi:", type(e).__name__)
     for g in client.guilds:
         try:
             async for b in g.bans(limit=None):
@@ -1750,5 +1889,8 @@ async def setup_hook():
 try:
     client.run(os.environ["DISCORD_TOKEN"])
 except discord.PrivilegedIntentsRequired:
+    if os.environ.get("UYE_KAPALI") != "1":  # önce sadece üye iznini bırak, sohbet çalışmaya devam etsin
+        print("Server Members Intent kapali, onsuz aciliyor")
+        os.execve(sys.executable, [sys.executable] + sys.argv, {**os.environ, "UYE_KAPALI": "1"})
     print("Message Content Intent kapali, onsuz aciliyor")
     os.execve(sys.executable, [sys.executable] + sys.argv, {**os.environ, "MC_KAPALI": "1"})
