@@ -20,6 +20,7 @@ import json
 AYAR_DOSYA = "ayarlar.json"
 AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_filtre": True, "sustur": False, "sus": False,  # sus: yapımcı "@ceyobot sus" dedi, özel dahil tam sessiz; kisi/rol: küfür serbest olanların id'leri
         "kufur_uyari": {},  # "sunucu:kisi" -> küfür uyarı sayısı
+        "kapali": [],  # botun devre dışı olduğu sunucu id'leri (filtre ve sohbet çalışmaz)
         "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
 
@@ -119,7 +120,7 @@ AZAR = ["Yapımcım ceyo0134 hakkında düzgün konuş, ayıp ediyorsun.", "ceyo
         "Beni yapan kişi hakkında böyle konuşamazsın, saygılı ol.", "ceyo0134 hakkında böyle konuşma, hiç hoş değil."]
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
-KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
+KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /devre_disi_kal, /devreye_gir, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
                 f"/uyari-sifirla, /yavaslat, /kilitle, /kilit-ac, /rol-ver, /rol-al, /nick, /bilgi. "
                 f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum. "
                 f"Yapımcım beni etiketleyip 'sus' derse susarım, 'konuş' derse açılırım.")
@@ -315,7 +316,28 @@ def sus_komutu(metin):
 
 def sessiz(m):
     """Şu an bu mesaja cevap yazılmamalı mı?"""
-    return AYAR["sus"] or (m.guild is not None and AYAR["sustur"])
+    return AYAR["sus"] or devre_disi(m.guild) or (m.guild is not None and AYAR["sustur"])
+
+
+def devre_disi(g):
+    return g is not None and g.id in AYAR["kapali"]
+
+
+def devre_komutu(metin):
+    """'devre dışı kal' -> True, 'devreye gir' -> False, ikisi de değilse None. Mesajın tamamı komut olmalı."""
+    d = re.sub(r"<@[!&]?\d+>", " ", metin).translate(_TR).lower()
+    d = " ".join(re.sub(r"[^a-z ]", " ", d).split())
+    if re.fullmatch(r"devre ?disi(?: (?:kal|ol|gec))?", d):
+        return True
+    if re.fullmatch(r"devreye (?:gir|gec)|devrede ol", d):
+        return False
+    return None
+
+
+async def devre_uygula(g, kapat):
+    """Botu sadece bu sunucuda kapatır/açar; ayar repoya kaydolur, yeniden başlayınca da sürer."""
+    AYAR["kapali"] = [x for x in AYAR["kapali"] if x != g.id] + ([g.id] if kapat else [])
+    return await ayar_kaydet()
 
 
 async def sus_uygula(m, sus):
@@ -634,6 +656,17 @@ async def on_message(m):
         komut = sus_komutu(m.content)
         if komut is not None:
             return await sus_uygula(m, komut)
+    if yetkili(m.author) and (etiketlendi(m) or m.content.startswith("/")):
+        kapat = devre_komutu(m.content)
+        if kapat is not None:
+            await devre_uygula(m.guild, kapat)
+            try:
+                await m.add_reaction("💤" if kapat else "✅")
+            except Exception as e:
+                print("tepki hatasi:", type(e).__name__)
+            return
+    if devre_disi(m.guild):  # bu sunucuda devre dışı: ne filtre ne sohbet
+        return
     serbest = kufur_serbest(m.author)
     if not serbest and (kufur_mu(m.content) or await model_kufur_mu(m.content)):
         await kufur_tepki(m)
@@ -952,6 +985,8 @@ async def test_kanali(g):
 
 
 async def kufur_tepki(m):
+    if devre_disi(m.guild):  # kontrol sürerken devre dışı bırakıldı
+        return
     icerik = m.content
     try:
         await m.delete()
@@ -991,6 +1026,8 @@ async def kufur_tepki(m):
 
 async def resim_tepki(m, skor):
     """Müstehcen resim: mesajı sil. 1. ve 2. seferde uyarı, 3.'de (ve her 3.'de) RESIM_MUTE_DK dk mute. Yönetici kanalına sadece mute'ta yazar."""
+    if devre_disi(m.guild):  # kontrol sürerken devre dışı bırakıldı
+        return
     adlar = ", ".join(a.filename for a in m.attachments)[:200]
     try:
         await m.delete()
@@ -1533,6 +1570,23 @@ async def sustur_komut(i: discord.Interaction):
         await i.response.send_message("🔇 Susturuldum: sunucuda kimse benimle sohbet edemez. Filtreler çalışıyor, sana özelden yazabilirsin. Tekrar `/sustur` yazınca açılırım.", ephemeral=True)
     else:
         await i.response.send_message("🔊 Tekrar açıldım, sunucuda herkes benimle sohbet edebilir.", ephemeral=True)
+
+
+@mod("devre_disi_kal", "Botu bu sunucuda kapatır: filtreler ve sohbet çalışmaz")
+async def devre_disi_kal(i: discord.Interaction):
+    await i.response.defer(ephemeral=True)
+    tamam = await devre_uygula(i.guild, True)
+    await i.followup.send("💤 Bu sunucuda devre dışıyım: küfür filtresi, resim filtresi ve sohbet kapalı. Açmak için `/devreye_gir`."
+                          + ("" if tamam else "\n⚠️ Kalıcı kaydedilemedi, bot yeniden başlarsa geri açılabilir."), ephemeral=True)
+
+
+@mod("devreye_gir", "Botu bu sunucuda tekrar açar")
+async def devreye_gir(i: discord.Interaction):
+    await i.response.defer(ephemeral=True)
+    tamam = await devre_uygula(i.guild, False)
+    await i.followup.send("✅ Tekrar devredeyim, filtreler çalışıyor."
+                          + (" Sohbet hâlâ kapalı, açmak için beni etiketleyip 'konuş' yaz." if AYAR["sus"] or AYAR["sustur"] else "")
+                          + ("" if tamam else "\n⚠️ Kalıcı kaydedilemedi, bot yeniden başlarsa tekrar kapanabilir."), ephemeral=True)
 
 
 @mod("yardim", "Komut listesi")
