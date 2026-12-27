@@ -11,11 +11,14 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os, urllib.request
-          def api(y):
-              return json.load(urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y,
-                  headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})))
-          u = api("/oauth2/applications/@me")
-          app = u["id"]
-          print("DAVET:", app, "herkese_acik:", u.get("bot_public"), "kod_ister:", u.get("bot_require_code_grant"), "sunucu_sayisi:", len(api("/users/@me/guilds")))
-          print("KOMUTLAR:", " ".join(sorted(c["name"] for c in api(f"/applications/{app}/commands"))))
+          def api(y, yontem="GET"):
+              v = urllib.request.urlopen(urllib.request.Request("https://discord.com/api/v10"+y, method=yontem,
+                  headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"],"User-Agent":"DiscordBot (https://github.com/ceyo0134/ceyo-bot-uyg, 1.0)"})).read()
+              return json.loads(v) if v else None
+          g = api("/users/@me/guilds")
+          h = [x for x in g if x["name"].strip() == "Ceyo ile mobileciler"]
+          assert len(h) == 1 and len(g) == 3, (len(h), len(g))
+          assert [c["id"] for c in api(f"/guilds/{h[0]['id']}/channels") if c["type"] == 0] == ["1586427095737827381"]
+          api(f"/users/@me/guilds/{h[0]['id']}", "DELETE")
+          print("KALAN:", [x["name"] for x in api("/users/@me/guilds")])
           PY
