@@ -123,7 +123,7 @@ AZAR = ["Yapımcım ceyo0134 hakkında düzgün konuş, ayıp ediyorsun.", "ceyo
         "Beni yapan kişi hakkında böyle konuşamazsın, saygılı ol.", "ceyo0134 hakkında böyle konuşma, hiç hoş değil."]
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
-KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /kart_dene, /devre_disi_kal, /devreye_gir, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
+KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /kart, /devre_disi_kal, /devreye_gir, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
                 f"/uyari-sifirla, /yavaslat, /c_lock, /c_unlock, /rol-ver, /rol-al, /nick, /bilgi. "
                 f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum. "
                 f"Yapımcım beni etiketleyip 'sus' derse susarım, 'konuş' derse açılırım.")
@@ -669,6 +669,13 @@ async def on_message(m):
                 print("tepki hatasi:", type(e).__name__)
             return
     if devre_disi(m.guild):  # bu sunucuda devre dışı: ne filtre ne sohbet
+        return
+    kt = kart_turu(m.content)
+    if kt and link_serbest(m.author):  # deneme: sadece yapımcı ve yetkililer
+        try:
+            await m.reply(file=await kart_dosyasi(kt, m.author, m.guild, kart_eki(m.guild, kt)), allowed_mentions=YOK)
+        except Exception as e:
+            print("kart deneme hatasi:", type(e).__name__)
         return
     serbest = kufur_serbest(m.author)
     if not serbest and (kufur_mu(m.content) or await model_kufur_mu(m.content)):
@@ -1595,14 +1602,28 @@ async def uye_izni_bekle():
             print("intent kontrol hatasi:", type(e).__name__)
 
 
-@mod("kart_dene", "Gelen/giden kartını kendi profilinle gösterir (sadece sen görürsün)", tur="Hangi kart")
+KART_YAZISI = re.compile(r"/?(?:kart(?: ?/? ?(?:test|dene))?|test ?/? ?kart)(?: (gelen|giden|ban|kick|atilan))?")
+
+
+def kart_turu(metin):
+    """'kart test', 'kart', 'test/kart', 'kart ban'... -> kart türü; başka mesajda None."""
+    d = re.sub(r"<@[!&]?\d+>", " ", metin).translate(_TR).lower()
+    x = KART_YAZISI.fullmatch(" ".join(d.split()))
+    return {None: "gelen", "gelen": "gelen", "giden": "giden"}.get(x.group(1), "atilan") if x else None
+
+
+def kart_eki(g, tur):
+    return {"gelen": f"{g.member_count}. üye", "giden": f"{g.member_count} kişi kaldık", "atilan": "banlandı"}[tur]
+
+
+@mod("kart", "Gelen/giden kartını kendi profilinle gösterir (sadece sen görürsün)", tur="Hangi kart (boş = gelen)")
 @app_commands.choices(tur=[app_commands.Choice(name="Gelen", value="gelen"), app_commands.Choice(name="Giden", value="giden"),
                            app_commands.Choice(name="Banlanan / atılan", value="atilan")])
-async def kart_dene(i: discord.Interaction, tur: app_commands.Choice[str]):
+async def kart_komutu(i: discord.Interaction, tur: Optional[app_commands.Choice[str]] = None):
     await i.response.defer(ephemeral=True)
-    ek = {"gelen": f"{i.guild.member_count}. üye", "giden": f"{i.guild.member_count} kişi kaldık", "atilan": "banlandı"}[tur.value]
+    t = tur.value if tur else "gelen"
     not_ = "" if intents.members else "⚠️ Server Members Intent kapalı: giren/çıkanı göremiyorum."
-    await i.followup.send(not_, file=await kart_dosyasi(tur.value, i.user, i.guild, ek), ephemeral=True)
+    await i.followup.send(not_, file=await kart_dosyasi(t, i.user, i.guild, kart_eki(i.guild, t)), ephemeral=True)
 
 
 # ---------------- /sunucu_kur ----------------
