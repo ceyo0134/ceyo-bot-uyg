@@ -679,6 +679,8 @@ async def on_message(m):
             except Exception as e:
                 print("azar hatasi:", type(e).__name__)
         return
+    if link_var(m.content) and not link_serbest(m.author):
+        return await link_tepki(m)
     if m.attachments:  # resim filtresi herkese uygulanir (yapimci dahil)
         skor = await resim_nsfw_skoru(m)
         if getattr(m.channel, "name", "") == "bot-test":  # test kanalinda skoru goster
@@ -983,6 +985,43 @@ async def kayit_kanali(g):
 async def test_kanali(g):
     return await yonetici_kanali(g, "bot-test", f"test:{g.id}",
                                  "Bot testi: sadece yöneticiler görebilir ve yazabilir.")
+
+
+LINK = re.compile(r"https?://[^\s<>]+|(?<![\w@.])(?:www\.[^\s<>]+|(?:[a-z0-9-]+\.)+(?:com|net|org|gg|xyz)(?:\.tr)?(?![\w.-]*\w)(?:/[^\s<>]*)?)", re.IGNORECASE)
+# Discord'un GIF menüsü tenor/giphy linki olarak gönderir; mesaj/kanal linkleri de zararsız
+LINK_SERBEST = re.compile(r"https?://(?:(?:[a-z0-9-]+\.)*(?:tenor|giphy)\.com|(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels)(?:[/?#]|$)", re.IGNORECASE)
+LINK_RICA = ["buraya link atmazsan sevinirim, mesajını sildim 🙏", "rica etsem link atmaz mısın? Mesajını kaldırdım 🙏",
+             "link paylaşmayalım lütfen, mesajını sildim 🙂"]
+
+
+def link_var(metin):
+    return any(not LINK_SERBEST.match(x.group()) for x in LINK.finditer(metin))
+
+
+def link_serbest(u):
+    """Yapımcı, kurucu, yönetici ve moderatörler link atabilir."""
+    if yetkili(u):
+        return True
+    p = getattr(u, "guild_permissions", None)
+    if p and (p.administrator or p.manage_guild or p.manage_messages or p.moderate_members or p.kick_members or p.ban_members):
+        return True
+    return any(sade_ad(r.name) in adlar for r in getattr(u, "roles", []) for *_, adlar in ROL_PLANI)
+
+
+async def link_tepki(m):
+    """Linki siler ve kibarca rica eder; uyarı sayılmaz, mute yok."""
+    try:
+        await m.delete()
+    except discord.NotFound:
+        return
+    except Exception as e:
+        print("link silme hatasi:", type(e).__name__)
+        return  # silemediyse "sildim" deme
+    try:
+        await m.channel.send(f"{m.author.mention} {random.choice(LINK_RICA)}",
+                             allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=10)
+    except Exception as e:
+        print("link rica hatasi:", type(e).__name__)
 
 
 async def kufur_tepki(m):
@@ -1537,7 +1576,7 @@ def kurallar_yazisi():
             f"**2.** Ağır küfür yasak: mesaj silinir, her {UYARI_SAYISI}. uyarıda {MUTE_DK} dakika susturulursun.\n"
             f"**3.** +18 / müstehcen içerik yasak: silinir, her {UYARI_SAYISI}. seferde {RESIM_MUTE_DK} dakika susturulursun.\n"
             "**4.** Spam ve flood yapma, boş yere kimseyi etiketleme.\n"
-            "**5.** İzinsiz reklam ve sunucu linki paylaşma.\n"
+            "**5.** Link ve reklam paylaşma; linkleri sadece yöneticiler ve moderatörler atabilir.\n"
             "**6.** Kimsenin kişisel bilgisini (isim, adres, numara, fotoğraf) paylaşma.\n"
             "**7.** Kanalları konusuna uygun kullan.\n"
             "**8.** Yöneticilerin uyarılarına uy; bir sorun olursa onlara yaz.\n\n"
