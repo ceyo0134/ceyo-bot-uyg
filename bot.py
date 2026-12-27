@@ -435,6 +435,14 @@ def resim_bul(m):
     return None
 
 
+HAZIR_DIR = os.environ.get("HAZIR_DIR")  # modeller arka planda iner; bitince buraya "filtre"/"sohbet" dosyası düşer
+YUKLENIYOR = "⏳ Yeni açıldım, sohbet modelim yükleniyor. Birkaç dakika sonra tekrar yaz, komutlarım şimdiden çalışıyor."
+
+
+def hazir(ad):
+    return not HAZIR_DIR or os.path.exists(os.path.join(HAZIR_DIR, ad))
+
+
 GEMMA_SEM = asyncio.Semaphore(1)
 GEMMA_BEKLEYEN = 0
 
@@ -465,7 +473,7 @@ async def gemma_kontrol(m):
     Sohbeti bekletmez; müstehcen derse mesaj biraz geç silinir."""
     global GEMMA_BEKLEYEN
     ek = next((a for a in m.attachments if (a.content_type or "").split(";")[0] in RESIM_TURLERI and a.size <= RESIM_LIMIT), None)
-    if not ek or GEMMA_BEKLEYEN >= 4:
+    if not ek or GEMMA_BEKLEYEN >= 4 or not hazir("sohbet"):
         return
     GEMMA_BEKLEYEN += 1
     try:
@@ -650,6 +658,8 @@ async def on_message(m):
             metin = "Bu resimde ne var, bir bak."
         if not metin:
             return
+        if not hazir("sohbet"):
+            return await m.reply(YUKLENIYOR, allowed_mentions=YOK)
         if kilit.locked():
             await m.reply(SIRADA, allowed_mentions=YOK, delete_after=15)
         async with kilit:
@@ -720,6 +730,8 @@ async def on_message(m):
         if not m.content:  # Discord içeriği bota göstermedi
             return await m.reply(GORUNMUYOR, allowed_mentions=YOK)
         metin = "Selam"
+    if not hazir("sohbet"):
+        return await m.reply(YUKLENIYOR, allowed_mentions=YOK, delete_after=30)
     if KOD_ISTEGI.search(metin) or (HTML_DISI.search(metin) and re.search(r"\b(yaz|yap|kodla|hazırla)(\b|sana|ar m)", metin, re.IGNORECASE)):
         # kod isteği: sadece HTML dosyası
         return await html_cevapla(m, metin)
@@ -1898,13 +1910,21 @@ async def on_ready():
             print("ban tarama hatasi:", type(e).__name__)
 
 
+async def filtreleri_bekle():
+    """Filtre modelleri inince yükler; o zamana kadar kelime listesi filtresi ve komutlar çalışır."""
+    while not hazir("filtre"):
+        await asyncio.sleep(3)
+    await asyncio.to_thread(lambda: (filtre_yukle(), resim_filtre_yukle()))  # sırayla: aynı anda import yarışı olmasın
+
+
 @client.event
 async def setup_hook():
     global OWNER_ID
     if not OWNER_ID:
         OWNER_ID = (await client.application_info()).owner.id
     await tree.sync()
-    asyncio.get_running_loop().run_in_executor(None, lambda: (filtre_yukle(), resim_filtre_yukle()))  # sirayla: ayni anda import yarisi olmasin
+    t = asyncio.create_task(filtreleri_bekle())
+    GOREVLER.add(t)
 
 
 try:
