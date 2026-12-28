@@ -1030,8 +1030,27 @@ def link_serbest(u):
     return any(sade_ad(r.name) in adlar for r in getattr(u, "roles", []) for *_, adlar in ROL_PLANI)
 
 
+LINK_OZEL_ARA = 600  # aynı kişiye 10 dakikada en fazla bir özel mesaj
+LINK_OZEL = {}  # kişi id -> son özel mesaj zamanı
+
+
+async def link_ozelden(m):
+    """Link atana özelden yazar. Özel mesajı kapalıysa False."""
+    simdi = time.time()
+    if simdi - LINK_OZEL.get(m.author.id, 0) < LINK_OZEL_ARA:
+        return True
+    LINK_OZEL[m.author.id] = simdi
+    try:
+        await m.author.send(f"Selam! **{m.guild.name}** sunucusunda attığın linki sildim, orada link paylaşmak kapalı 🙏\n"
+                            "Eğer bu paylaştığın bir **mobil Baldi portuysa** lütfen önce **ceyo0134**'e sor.", allowed_mentions=YOK)
+        return True
+    except Exception as e:
+        print("link ozel mesaj hatasi:", type(e).__name__)
+        return False
+
+
 async def link_tepki(m):
-    """Linki siler ve kibarca rica eder; uyarı sayılmaz, mute yok."""
+    """Linki siler, kanalda kibarca rica eder ve özelden yazar; uyarı sayılmaz, mute yok."""
     try:
         await m.delete()
     except discord.NotFound:
@@ -1039,8 +1058,9 @@ async def link_tepki(m):
     except Exception as e:
         print("link silme hatasi:", type(e).__name__)
         return  # silemediyse "sildim" deme
+    ek = "" if await link_ozelden(m) else "\nMobil Baldi portuysa lütfen önce **ceyo0134**'e sor."
     try:
-        await m.channel.send(f"{m.author.mention} {random.choice(LINK_RICA)}",
+        await m.channel.send(f"{m.author.mention} {random.choice(LINK_RICA)}{ek}",
                              allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=10)
     except Exception as e:
         print("link rica hatasi:", type(e).__name__)
