@@ -15,6 +15,7 @@ load_dotenv()
 OWNER_ID = int(os.environ.get("OWNER_ID") or 0)
 
 import base64
+import hashlib
 import json
 
 AYAR_DOSYA = "ayarlar.json"
@@ -23,6 +24,9 @@ AYAR = {"kisi": [], "rol": [], "model": True, "yapimci_serbest": True, "resim_fi
         "kapali": [],  # botun devre dışı olduğu sunucu id'leri (filtre ve sohbet çalışmaz)
         "kilit": {},  # kilitli kanal id -> {hedef id: [yazma, alt başlıkta yazma]} kilitten önceki izinler
         "gelen_giden": {},  # sunucu id -> gelenler-gidenler kanalı id
+        "link_kapali": [],  # link filtresinin kapalı olduğu sunucu id'leri
+        "link_izin": {},  # "sunucu:kişi" -> True: link atabilir, False: atamaz (yönetici olsa bile)
+        "link_sayac": {},  # "sunucu:kişi" -> [kaçıncı link, son zaman, [atılan linklerin özeti]]
         "kanal": {}}  # sunucu id -> mute kayıt kanalı id
 AYAR_KILIT = asyncio.Lock()
 
@@ -123,7 +127,7 @@ AZAR = ["Yapımcım ceyo0134 hakkında düzgün konuş, ayıp ediyorsun.", "ceyo
         "Beni yapan kişi hakkında böyle konuşamazsın, saygılı ol.", "ceyo0134 hakkında böyle konuşma, hiç hoş değil."]
 son_cevap = ""
 KOMUT_SORUSU = re.compile(r"komut|ne yapabil|neler yapabil", re.IGNORECASE)
-KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /kart, /devre_disi_kal, /devreye_gir, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
+KOMUT_CEVABI = (f"Komutlarım: /sunucu_kur, /kart, /link, /devre_disi_kal, /devreye_gir, /sustur, /bot-test, /mute, /unmute, /kick, /ban (süreli de olur), /unban, /temizle, /uyari, /uyarilar, "
                 f"/uyari-sifirla, /yavaslat, /c_lock, /c_unlock, /rol-ver, /rol-al, /nick, /bilgi. "
                 f"Bunları sadece {ONCELIKLI} kullanabilir. Ağır küfürleri de silip uyarıyorum. "
                 f"Yapımcım beni etiketleyip 'sus' derse susarım, 'konuş' derse açılırım.")
@@ -484,7 +488,7 @@ async def gemma_kontrol(m):
         return
     finally:
         GEMMA_BEKLEYEN -= 1
-    if getattr(m.channel, "name", "") == "bot-test":
+    if test_yeri(m):
         try:
             await m.reply(f"🔍 gemma: {'müstehcen içerik VAR' if sonuc else 'müstehcen içerik YOK' if sonuc is False else 'anlaşılmadı'}", mention_author=False)
         except Exception:
@@ -699,11 +703,11 @@ async def on_message(m):
             except Exception as e:
                 print("azar hatasi:", type(e).__name__)
         return
-    if link_var(m.content) and not link_serbest(m.author):
+    if link_var(m.content) and link_yasak(m):
         return await link_tepki(m)
     if m.attachments:  # resim filtresi herkese uygulanir (yapimci dahil)
         skor = await resim_nsfw_skoru(m)
-        if getattr(m.channel, "name", "") == "bot-test":  # test kanalinda skoru goster
+        if test_yeri(m):  # test kanalinda skoru goster
             try:
                 durum = ("filtre YUKLENEMEDI" if _resim_filtre is False else "filtre henuz yuklenmedi" if _resim_filtre is None
                          else "filtre kapali" if not AYAR["resim_filtre"] else f"müstehcen skoru: {skor:.3f} (eşik {RESIM_ESIK}) - {_DETAY.get(m.id, '')}")
@@ -1005,15 +1009,27 @@ async def kayit_kanali(g):
 
 
 async def test_kanali(g):
-    return await yonetici_kanali(g, "bot-test", f"test:{g.id}",
-                                 "Bot testi: sadece yöneticiler görebilir ve yazabilir.")
+    return await yonetici_kanali(g, "ceyobot-test", f"test:{g.id}",
+                                 "ceyobot test yeri: sadece yöneticiler ve moderatörler görür. Burada link uyarıları herkese çalışır ama mute atılmaz.")
+
+
+def test_yeri(m):
+    return AYAR["kanal"].get(f"test:{m.guild.id}") == m.channel.id
 
 
 LINK = re.compile(r"https?://[^\s<>]+|(?<![\w@.])(?:www\.[^\s<>]+|(?:[a-z0-9-]+\.)+(?:com|net|org|gg|xyz)(?:\.tr)?(?![\w.-]*\w)(?:/[^\s<>]*)?)", re.IGNORECASE)
 # Discord'un GIF menüsü tenor/giphy linki olarak gönderir; mesaj/kanal linkleri de zararsız
 LINK_SERBEST = re.compile(r"https?://(?:(?:[a-z0-9-]+\.)*(?:tenor|giphy)\.com|(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels)(?:[/?#]|$)", re.IGNORECASE)
-LINK_RICA = ["buraya link atmazsan sevinirim, mesajını sildim 🙏", "rica etsem link atmaz mısın? Mesajını kaldırdım 🙏",
-             "link paylaşmayalım lütfen, mesajını sildim 🙂"]
+LINK_MUTE_DK = 1  # 3. linkte bu kadar dakika susturulur
+LINK_UNUTMA = 24 * 3600  # son linkten bu kadar sonra sayaç sıfırlanır
+LINK_SOZ = [  # 1. nazik, 2. orta, 3. sert
+    ["buraya link atmazsan sevinirim, mesajını sildim 🙏", "rica etsem link atmaz mısın? Mesajını kaldırdım 🙏",
+     "link paylaşmayalım lütfen, mesajını sildim 🙂"],
+    ["bu ikinci oldu, link atma dedim. Bir daha atarsan susturulacaksın ⚠️",
+     "yine link attın, sildim. Son uyarın, bir sonrakinde mute yersin ⚠️"],
+    ["yeter artık! Kaç kere söyledim, link atmak YASAK! 🚫", "ısrarla link atıyorsun, burada link atamazsın! 🚫"],
+]
+LINK_AYNI = ["", " Üstelik aynı linki tekrar attın.", " Hem de aynı linki atıp duruyorsun!"]
 
 
 def link_var(metin):
@@ -1028,6 +1044,53 @@ def link_serbest(u):
     if p and (p.administrator or p.manage_guild or p.manage_messages or p.moderate_members or p.kick_members or p.ban_members):
         return True
     return any(sade_ad(r.name) in adlar for r in getattr(u, "roles", []) for *_, adlar in ROL_PLANI)
+
+
+def link_yasak(m):
+    """Bu kişi burada link atamaz mı? Kişi ayarı rolden önce gelir: yönetici bile kapatılabilir."""
+    if test_yeri(m):  # test kanalında herkeste dener
+        return True
+    if yetkili(m.author):
+        return False
+    izin = AYAR["link_izin"].get(f"{m.guild.id}:{m.author.id}")
+    if izin is not None:
+        return not izin
+    return m.guild.id not in AYAR["link_kapali"] and not link_serbest(m.author)
+
+
+def link_ozeti(link):
+    """Aynı linkin farklı yazılışları (http/www, sondaki /, takip ekleri, youtu.be) aynı özeti verir."""
+    from urllib.parse import parse_qsl, urlsplit
+    try:
+        u = urlsplit(link if "://" in link else "https://" + link)
+        ev = re.sub(r"^(?:www|m|mobile)\.", "", (u.hostname or "").lower())
+        q = {k: v for k, v in parse_qsl(u.query) if not re.match(r"utm_|fbclid|gclid|igsh|si$|feature$|ref$|t$", k, re.IGNORECASE)}
+    except ValueError:
+        return hashlib.sha256(link.lower().encode()).hexdigest()[:10]
+    yol = u.path.rstrip(").,!?;:'\"*_").rstrip("/")
+    if ev == "youtu.be":
+        ev, yol, q = "youtube.com", yol[1:], {}
+    elif ev == "youtube.com" and yol == "/watch" and q.get("v"):
+        yol, q = q["v"], {}
+    elif ev == "youtube.com" and yol.startswith(("/shorts/", "/live/")):
+        yol, q = yol.split("/")[2], {}
+    return hashlib.sha256(f"{ev}|{yol}|{sorted(q.items())}".encode()).hexdigest()[:10]
+
+
+def link_say(m):
+    """Sayacı artırır. Dönüş: (kaçıncı: 1-3, aynı link mi)"""
+    simdi = int(time.time())
+    say = AYAR["link_sayac"]
+    for k in [k for k, v in say.items() if simdi - v[1] > LINK_UNUTMA]:
+        del say[k]
+    anahtar = ("test:" if test_yeri(m) else "") + f"{m.guild.id}:{m.author.id}"
+    n, _, eski = say.get(anahtar, [0, 0, []])
+    yeni = [link_ozeti(x.group()) for x in LINK.finditer(m.content) if not LINK_SERBEST.match(x.group())]
+    ayni = any(x in eski for x in yeni)
+    n = n % 3 + 1  # mute'tan sonra baştan
+    say[anahtar] = [n, simdi, list(dict.fromkeys(eski + yeni))[-10:]]
+    ayar_kaydet_gec()
+    return n, ayni
 
 
 LINK_OZEL_ARA = 600  # aynı kişiye 10 dakikada en fazla bir özel mesaj
@@ -1050,7 +1113,10 @@ async def link_ozelden(m):
 
 
 async def link_tepki(m):
-    """Linki siler, kanalda kibarca rica eder ve özelden yazar; uyarı sayılmaz, mute yok."""
+    """Linki siler; 1. nazik, 2. orta, 3. sert uyarı + mute. Özelden de yazar."""
+    if devre_disi(m.guild):
+        return
+    test = test_yeri(m)
     try:
         await m.delete()
     except discord.NotFound:
@@ -1058,12 +1124,36 @@ async def link_tepki(m):
     except Exception as e:
         print("link silme hatasi:", type(e).__name__)
         return  # silemediyse "sildim" deme
-    ek = "" if await link_ozelden(m) else "\nMobil Baldi portuysa lütfen önce **ceyo0134**'e sor."
+    n, ayni = link_say(m)
+    yazi = f"{m.author.mention} {random.choice(LINK_SOZ[n - 1])}{LINK_AYNI[n - 1] if ayni else ''}"
+    if ayni and n == 1:
+        yazi += " Bu linki daha önce de atmıştın."
+    susturuldu = False
+    if n == 3 and not test:
+        try:
+            await m.author.timeout(datetime.timedelta(minutes=LINK_MUTE_DK), reason="Israrla link atma (3. link)")
+            susturuldu = True
+        except Exception as e:
+            print("link mute hatasi:", type(e).__name__)
+    if susturuldu:
+        yazi += f" {LINK_MUTE_DK} dakika susturuldun 🔇 Sebep: ısrarla link atma."
+    if test:
+        yazi += f"\n🧪 Test {n}/3" + (f": gerçekte burada {LINK_MUTE_DK} dakika mute yerdi." if n == 3 else "")
+    elif not await link_ozelden(m):
+        yazi += "\nMobil Baldi portuysa lütfen önce **ceyo0134**'e sor."
     try:
-        await m.channel.send(f"{m.author.mention} {random.choice(LINK_RICA)}{ek}",
-                             allowed_mentions=discord.AllowedMentions(users=[m.author]), delete_after=10)
+        await m.channel.send(yazi, allowed_mentions=discord.AllowedMentions(users=[m.author]),
+                             delete_after=None if test else 15)
     except Exception as e:
-        print("link rica hatasi:", type(e).__name__)
+        print("link uyari hatasi:", type(e).__name__)
+    if n == 3 and not test:
+        try:
+            durum = (f"🔇 {m.author.mention} ({m.author}) **{LINK_MUTE_DK} dakika susturuldu**." if susturuldu
+                     else f"⚠️ {m.author.mention} ({m.author}) 3. kez link attı ama **susturamadım** (yönetici ya da rolü benden yüksek olabilir).")
+            await (await kayit_kanali(m.guild)).send(f"{durum}\nSebep: ısrarla link atma\nKanal: {m.channel.mention}\n"
+                                                     f"Silinen mesaj: `{m.content[:300].replace('`', '')}`", allowed_mentions=YOK)
+        except Exception as e:
+            print("kayit kanali hatasi:", type(e).__name__)
 
 
 async def kufur_tepki(m):
@@ -1211,6 +1301,7 @@ async def kufur_ayar(i: discord.Interaction, islem: app_commands.Choice[str],
     elif v == "uyari_sifirla":
         AYAR["kufur_uyari"].pop(f"{i.guild_id}:{kisi.id}", None)
         AYAR["kufur_uyari"].pop(f"resim:{i.guild_id}:{kisi.id}", None)
+        AYAR["link_sayac"].pop(f"{i.guild_id}:{kisi.id}", None)
         ozet = f"✅ {kisi.mention} küfür ve resim uyarıları sıfırlandı.\n"
     elif v == "kayit_ac":
         try:
@@ -1517,6 +1608,41 @@ async def bilgi(i: discord.Interaction, uye: discord.Member):
         ephemeral=True, allowed_mentions=YOK)
 
 
+@mod("link", "Link filtresini aç/kapat: tüm sunucu ya da tek kişi (yönetici bile)", islem="Ne yapılsın", kisi="Kişi ayarları için")
+@app_commands.choices(islem=[
+    app_commands.Choice(name="Sunucuda link filtresini aç", value="ac"),
+    app_commands.Choice(name="Sunucuda link filtresini kapat (herkes atabilir)", value="kapat"),
+    app_commands.Choice(name="Kişi link atabilsin", value="izin"),
+    app_commands.Choice(name="Kişi link atamasın (yönetici bile)", value="yasak"),
+    app_commands.Choice(name="Kişinin özel ayarını kaldır", value="normal"),
+    app_commands.Choice(name="Durumu göster", value="durum")])
+async def link_komutu(i: discord.Interaction, islem: app_commands.Choice[str], kisi: Optional[discord.Member] = None):
+    await i.response.defer(ephemeral=True)
+    v, g = islem.value, i.guild_id
+    if v in ("izin", "yasak", "normal"):
+        if kisi is None:
+            return await i.followup.send("Kişiyi de seç: komutta **kisi** kutusunu doldur.", ephemeral=True)
+        if v == "yasak" and yetkili(kisi):
+            return await i.followup.send("Sana link yasağı koyamam, sen yapımcısın 🙂", ephemeral=True)
+        if v == "normal":
+            AYAR["link_izin"].pop(f"{g}:{kisi.id}", None)
+        else:
+            AYAR["link_izin"][f"{g}:{kisi.id}"] = v == "izin"
+        AYAR["link_sayac"].pop(f"{g}:{kisi.id}", None)
+        yaz = {"izin": f"✅ {kisi.mention} artık link atabilir.", "yasak": f"🚫 {kisi.mention} artık link atamaz.",
+               "normal": f"↩️ {kisi.mention} için özel ayar kalktı, rolüne göre davranırım."}[v]
+    elif v == "durum":
+        ozel = [f"{'✅' if x else '🚫'} <@{k.split(':')[1]}>" for k, x in AYAR["link_izin"].items() if k.startswith(f"{g}:")]
+        yaz = f"Link filtresi: **{'kapalı' if g in AYAR['link_kapali'] else 'açık'}**\nKişi ayarları: " + (" ".join(ozel) or "yok")
+        return await i.followup.send(yaz[:1900], ephemeral=True, allowed_mentions=YOK)
+    else:
+        AYAR["link_kapali"] = [x for x in AYAR["link_kapali"] if x != g] + ([g] if v == "kapat" else [])
+        yaz = "✅ Link filtresi açık." if v == "ac" else "🔓 Link filtresi kapalı, herkes link atabilir. Özel yasak koyduğun kişiler yine atamaz."
+    if not await ayar_kaydet():
+        yaz += "\n⚠️ Kalıcı kaydedilemedi, bot yeniden başlarsa eski haline dönebilir."
+    await i.followup.send(yaz, ephemeral=True, allowed_mentions=YOK)
+
+
 @mod("bot-test", "Sadece yöneticilerin görebildiği bot test kanalını açar / gösterir")
 async def bot_test(i: discord.Interaction):
     await i.response.defer(ephemeral=True)
@@ -1758,7 +1884,7 @@ def kurallar_yazisi():
             f"**2.** Ağır küfür yasak: mesaj silinir, her {UYARI_SAYISI}. uyarıda {MUTE_DK} dakika susturulursun.\n"
             f"**3.** +18 / müstehcen içerik yasak: silinir, her {UYARI_SAYISI}. seferde {RESIM_MUTE_DK} dakika susturulursun.\n"
             "**4.** Spam ve flood yapma, boş yere kimseyi etiketleme.\n"
-            "**5.** Link ve reklam paylaşma; linkleri sadece yöneticiler ve moderatörler atabilir.\n"
+            f"**5.** Link ve reklam paylaşma; linkleri sadece yöneticiler ve moderatörler atabilir. 3. linkte {LINK_MUTE_DK} dakika susturulursun.\n"
             "**6.** Kimsenin kişisel bilgisini (isim, adres, numara, fotoğraf) paylaşma.\n"
             "**7.** Kanalları konusuna uygun kullan.\n"
             "**8.** Yöneticilerin uyarılarına uy; bir sorun olursa onlara yaz.\n\n"
@@ -1927,6 +2053,11 @@ async def on_ready():
             print("gelen-giden kanali:", "hazir" if ch else "silinmis")
         except Exception as e:
             print("gelen-giden kanali acilamadi:", type(e).__name__)
+        try:  # test kanalı hiç açılmadıysa aç; elle silindiyse /bot-test yazılana kadar açma
+            if f"test:{g.id}" not in AYAR["kanal"]:
+                await test_kanali(g)
+        except Exception as e:
+            print("test kanali acilamadi:", type(e).__name__)
     for g in client.guilds:
         try:
             async for b in g.bans(limit=None):
