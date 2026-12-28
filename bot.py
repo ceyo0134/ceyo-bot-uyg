@@ -1050,10 +1050,8 @@ def link_yasak(m):
     """Bu kişi burada link atamaz mı? Kişi ayarı rolden önce gelir: yönetici bile kapatılabilir."""
     if test_yeri(m):  # test kanalında herkeste dener
         return True
-    if yetkili(m.author):
-        return False
     izin = AYAR["link_izin"].get(f"{m.guild.id}:{m.author.id}")
-    if izin is not None:
+    if izin is not None:  # yapımcı kendine de yasak koyabilir
         return not izin
     return m.guild.id not in AYAR["link_kapali"] and not link_serbest(m.author)
 
@@ -1622,8 +1620,6 @@ async def link_komutu(i: discord.Interaction, islem: app_commands.Choice[str], k
     if v in ("izin", "yasak", "normal"):
         if kisi is None:
             return await i.followup.send("Kişiyi de seç: komutta **kisi** kutusunu doldur.", ephemeral=True)
-        if v == "yasak" and yetkili(kisi):
-            return await i.followup.send("Sana link yasağı koyamam, sen yapımcısın 🙂", ephemeral=True)
         if v == "normal":
             AYAR["link_izin"].pop(f"{g}:{kisi.id}", None)
         else:
