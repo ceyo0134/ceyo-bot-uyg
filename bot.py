@@ -619,6 +619,8 @@ async def cevapla(m, metin, resim=None):
     durum = await m.reply(BEKLE, allowed_mentions=YOK)
     async with m.channel.typing():
         try:
+            if resim and not hazir("resim"):
+                return await durum.edit(content="⏳ Resim modelim daha yükleniyor, birkaç dakika sonra tekrar at.", allowed_mentions=YOK)
             if resim:
                 try:
                     await durum.edit(content="🖼️ Resme bakıyorum, 2-3 dakika sürebilir...", allowed_mentions=YOK)
