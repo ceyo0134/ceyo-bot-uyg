@@ -1045,7 +1045,7 @@ LINK = re.compile(r"https?://[^\s<>]+|(?<![\w@.])(?:www\.[^\s<>]+|(?:[a-z0-9-]+\
 # Discord'un GIF menüsü tenor/giphy linki olarak gönderir; mesaj/kanal linkleri de zararsız
 LINK_SERBEST = re.compile(r"https?://(?:(?:[a-z0-9-]+\.)*(?:tenor|giphy)\.com|(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels)(?:[/?#]|$)", re.IGNORECASE)
 LINK_MUTE_DK = 1  # 3. linkte bu kadar dakika susturulur
-LINK_UNUTMA = 24 * 3600  # son linkten bu kadar sonra sayaç sıfırlanır
+LINK_UNUTMA = 10 * 60  # son linkten 10 dakika sonra sayaç sıfırlanır, 1. uyarıdan başlar
 LINK_SOZ = [  # 1. nazik, 2. orta, 3. sert
     ["buraya link atmazsan sevinirim, mesajını sildim 🙏", "rica etsem link atmaz mısın? Mesajını kaldırdım 🙏",
      "link paylaşmayalım lütfen, mesajını sildim 🙂"],
