@@ -1115,16 +1115,11 @@ def link_say(m):
     return n, ayni
 
 
-LINK_OZEL_ARA = 600  # aynı kişiye aynı uyarı 10 dakikada en fazla bir kez
-LINK_OZEL = {}  # (kişi id, kaçıncı) -> son özel mesaj zamanı
 LINK_OZEL_SOZ = ["Adamım link atma uyarıyorum", "Link atma bak UYARIYORUM", "SANA LİNK ATMA DEDİM"]  # gif/link1-3.gif ile gider
 
 
 async def link_ozelden(m, n, susturuldu, test=False):
     """Link atana özelden kaçıncı link olduğuna göre GIF ve yazı atar. Özel mesajı kapalıysa False."""
-    simdi, anahtar = time.time(), (m.author.id, n)
-    if not test and simdi - LINK_OZEL.get(anahtar, 0) < LINK_OZEL_ARA:
-        return True
     yazi = f"**{LINK_OZEL_SOZ[n - 1]}**"
     if n == 3 and (susturuldu or test):
         yazi = f"**{LINK_OZEL_SOZ[2]} {LINK_MUTE_DK} DAKKA SUSTURULDUN**"
@@ -1134,8 +1129,6 @@ async def link_ozelden(m, n, susturuldu, test=False):
     try:
         yol = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gif", f"link{n}.gif")
         await m.author.send(yazi, file=discord.File(yol), allowed_mentions=YOK)
-        if not test:
-            LINK_OZEL[anahtar] = simdi
         return True
     except Exception as e:
         print("link ozel mesaj hatasi:", type(e).__name__, e)
@@ -1167,18 +1160,24 @@ async def link_tepki(m):
             print("link mute hatasi:", type(e).__name__)
     if susturuldu:
         yazi += f" {LINK_MUTE_DK} dakika susturuldun 🔇 Sebep: ısrarla link atma."
-    ozel = await link_ozelden(m, n, susturuldu, test)
     if test:
         yazi += f"\n🧪 Test {n}/3" + (f": gerçekte burada {LINK_MUTE_DK} dakika mute yerdi." if n == 3 else "")
-        if not ozel:
-            yazi += "\nÖzelden yazamadım, özel mesajların kapalı olabilir."
-    elif not ozel:
-        yazi += "\nMobil Baldi portuysa lütfen önce **ceyo0134**'e sor."
-    try:
-        await m.channel.send(yazi, allowed_mentions=discord.AllowedMentions(users=[m.author]),
-                             delete_after=None if test else 15)
-    except Exception as e:
-        print("link uyari hatasi:", type(e).__name__)
+
+    async def kanala():
+        try:
+            return await m.channel.send(yazi, allowed_mentions=discord.AllowedMentions(users=[m.author]),
+                                        delete_after=None if test else 15)
+        except Exception as e:
+            print("link uyari hatasi:", type(e).__name__)
+
+    ozel, uyari = await asyncio.gather(link_ozelden(m, n, susturuldu, test), kanala())  # ikisi aynı anda, beklemeden
+    if not ozel and uyari:
+        try:
+            await uyari.edit(content=yazi + ("\nÖzelden yazamadım, özel mesajların kapalı olabilir." if test
+                                             else "\nMobil Baldi portuysa lütfen önce **ceyo0134**'e sor."),
+                             allowed_mentions=discord.AllowedMentions(users=[m.author]))
+        except Exception as e:
+            print("link uyari hatasi:", type(e).__name__)
     if n == 3 and not test:
         try:
             durum = (f"🔇 {m.author.mention} ({m.author}) **{LINK_MUTE_DK} dakika susturuldu**." if susturuldu
