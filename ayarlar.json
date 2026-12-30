@@ -6,7 +6,7 @@
  "model": true,
  "yapimci_serbest": true,
  "resim_filtre": true,
- "sustur": true,
+ "sustur": false,
  "sus": false,
  "kufur_uyari": {
   "1579611805553131700:1460010050662830306": 10,
