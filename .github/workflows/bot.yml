@@ -34,6 +34,7 @@ jobs:
       - name: Botu calistir
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          PYTHONUNBUFFERED: "1"
           OWNER_ID: ${{ secrets.OWNER_ID }}
           GITHUB_TOKEN: ${{ github.token }}
           DK: ${{ inputs.dakika }}

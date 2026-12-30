@@ -9,37 +9,43 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -q pillow requests
-      - run: |
-          nproc; free -m; df -h / | tail -1
-          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama; sleep 5
-          docker exec ollama ollama pull batiai/gemma4-26b:iq4 >/dev/null 2>&1
-          for m in gemma3:4b qwen3-vl:2b; do docker exec ollama ollama pull $m >/dev/null 2>&1 || echo "SONUC $m inmedi"; done
-          python - <<'PY'
-          import base64, io, time, requests, subprocess
+      - run: pip install -q -r requirements.txt
+      - run: HAZIR_DIR=/tmp/hazir bash .github/scripts/modeller.sh 2>&1 | tail -4
+      - env: {DISCORD_TOKEN: x, OWNER_ID: "5"}
+        run: |
+          python -u - <<'PY'
+          import asyncio, io, time, subprocess, sys
+          import discord; discord.Client.run = lambda *a, **k: None
+          ns = {"__name__": "bot"}; exec(compile(open("bot.py", encoding="utf-8").read(), "bot.py", "exec"), ns)
           from PIL import Image, ImageDraw, ImageFont
-          U = "http://127.0.0.1:11434/api/"
-          def yaz(*a): print("SONUC", *a, flush=True)
-          def bellek():
-              t = subprocess.run(["free", "-m"], capture_output=True, text=True).stdout.split("\n"); return t[1].split()[6], [ (m["name"], m["size"]//2**20) for m in requests.get(U+"ps").json()["models"]]
-          def resim():
-              im = Image.new("RGB", (768, 512), (120, 190, 255)); d = ImageDraw.Draw(im)
-              d.rectangle((0, 360, 768, 512), fill=(60, 160, 60)); d.ellipse((600, 30, 700, 130), fill=(255, 220, 0))
-              d.rectangle((120, 240, 420, 340), fill=(210, 20, 20)); d.rectangle((190, 180, 350, 240), fill=(210, 20, 20))
-              for x in (180, 360): d.ellipse((x-35, 310, x+35, 380), fill=(20, 20, 20))
-              d.text((440, 400), "MERHABA", fill="white", font=ImageFont.load_default(60)); b = io.BytesIO(); im.save(b, "JPEG"); return base64.b64encode(b.getvalue()).decode()
-          R = resim()
-          def sohbet(model, metin, img=None, n=110, ka="10m"):
-              t = time.time(); msg = {"role": "user", "content": metin}
-              if img: msg["images"] = [img]
-              r = requests.post(U+"chat", json={"model": model, "stream": False, "think": False, "keep_alive": ka, "options": {"num_predict": n, "temperature": 0.2, "num_ctx": 2048}, "messages": [msg]}, timeout=900)
-              yaz(model, r.status_code, f"{time.time()-t:.0f} sn", (r.json().get("message", {}).get("content") or r.text)[:400].replace("\n", " "), bellek())
-          B = "gemma4-26b"; B = "batiai/gemma4-26b:iq4"
-          S = "Describe this image factually in English in 2-3 short sentences: main subjects, objects, colors, setting, any visible text."
-          sohbet(B, "Selam, nasilsin?", n=40)
-          sohbet(B, S, R)
-          for m in ("gemma3:4b", "qwen3-vl:2b"):
-              sohbet(m, S, R, ka=0); sohbet(m, S, R, ka=0)
-              sohbet(B, "Selam, nasilsin?", n=40)
+          def yaz(*a): print("SONUC", *a, "| bellek", subprocess.run("free -m | awk 'NR==2{print $7} NR==3{print \"swap\",$3}' | tr '\\n' ' '", shell=True, capture_output=True, text=True).stdout)
+          im = Image.new("RGB", (1280, 850), (120, 190, 255)); d = ImageDraw.Draw(im)
+          d.rectangle((0, 600, 1280, 850), fill=(60, 160, 60)); d.ellipse((1000, 50, 1160, 210), fill=(255, 220, 0))
+          d.rectangle((200, 400, 700, 570), fill=(210, 20, 20)); d.rectangle((310, 300, 580, 400), fill=(210, 20, 20))
+          for x in (300, 600): d.ellipse((x-58, 510, x+58, 630), fill=(20, 20, 20))
+          d.text((730, 670), "MERHABA", fill="white", font=ImageFont.load_default(100)); b = io.BytesIO(); im.save(b, "PNG")
+          class Ek:
+              async def read(self): return b.getvalue()
+          class D:
+              async def edit(self, content=None, **k): yaz("BOT CEVABI:", content)
+          class M:
+              content = "x"; reference = None; guild = None; author = type("A", (), {"name": "ali", "id": 8, "display_name": "ali"})()
+              class channel:
+                  id = 1
+                  @staticmethod
+                  def typing():
+                      class C:
+                          async def __aenter__(s): pass
+                          async def __aexit__(s, *a): pass
+                      return C()
+              async def reply(self, *a, **k): return D()
+          async def g(m): return []
+          ns["gecmis_al"] = g
+          async def main():
+              yaz("basta"); ns["filtre_yukle"](); ns["resim_filtre_yukle"](); yaz("filtreler yuklu")
+              for n in range(3):
+                  t = time.time(); print("SONUC aciklama:", await ns["resim_anlat"](Ek())); yaz(f"{time.time()-t:.0f} sn")
+              t = time.time(); await ns["cevapla"](M(), "Bu resimde ne var, bir bak.", Ek()); yaz(f"toplam {time.time()-t:.0f} sn")
+          asyncio.run(main())
           PY
-          docker logs ollama 2>&1 | grep -iE "memory|evict|oom|killed" | tail -8
+          sudo dmesg | grep -iE "out of memory|oom-kill" | tail -3 | sed 's/^/SONUC OOM /'
