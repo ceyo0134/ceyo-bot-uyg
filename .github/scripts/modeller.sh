@@ -29,6 +29,7 @@ sohbet() {
   dene timeout 1200 docker exec ollama ollama pull batiai/gemma4-26b:iq4 >/tmp/pull.log 2>&1 || { echo "::error::model inmedi"; return 1; }
   dene curl -sf --max-time 600 http://127.0.0.1:11434/api/generate -o /dev/null \
     -d '{"model":"batiai/gemma4-26b:iq4","prompt":"Selam","stream":false,"think":false,"options":{"num_predict":10}}' || { echo "::error::model calismadi"; return 1; }
+  dene timeout 900 docker exec ollama ollama pull qwen3-vl:2b-instruct >/tmp/pull2.log 2>&1 || echo "::error::resim modeli inmedi"
   touch "$HAZIR_DIR/sohbet"
   echo "sohbet modeli hazir"
 }

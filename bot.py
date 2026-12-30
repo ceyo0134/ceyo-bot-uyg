@@ -421,7 +421,7 @@ YOK = discord.AllowedMentions.none()
 BEKLEYEN = {}  # kanal id -> "yazıyor" mesajı
 
 
-RESIM_MODEL = MODEL
+RESIM_MODEL = "qwen3-vl:2b-instruct"  # sohbet modeli (gemma4 iq4) sadece yazı anlıyor, resme bu bakar
 RESIM_TURLERI = ("image/jpeg", "image/png", "image/webp")  # gif/video alınmaz
 RESIM_LIMIT = 8_000_000  # bayt
 
@@ -447,6 +447,7 @@ def hazir(ad):
     return not HAZIR_DIR or os.path.exists(os.path.join(HAZIR_DIR, ad))
 
 
+GEMMA_KONTROL = False  # küçük resim modeli müstehcenlik kararında denenmedi; silme işi 3 filtrede (model1, model2, clip)
 GEMMA_SEM = asyncio.Semaphore(1)
 GEMMA_BEKLEYEN = 0
 
@@ -477,7 +478,7 @@ async def gemma_kontrol(m):
     Sohbeti bekletmez; müstehcen derse mesaj biraz geç silinir."""
     global GEMMA_BEKLEYEN
     ek = next((a for a in m.attachments if (a.content_type or "").split(";")[0] in RESIM_TURLERI and a.size <= RESIM_LIMIT), None)
-    if not ek or GEMMA_BEKLEYEN >= 4 or not hazir("sohbet"):
+    if not GEMMA_KONTROL or not ek or GEMMA_BEKLEYEN >= 4 or not hazir("sohbet"):
         return
     GEMMA_BEKLEYEN += 1
     try:
@@ -498,30 +499,50 @@ async def gemma_kontrol(m):
         await resim_tepki(m, 0.99)
 
 
+async def sohbet_modelini_bosalt():
+    """İki model 16 GB belleğe birlikte sığmıyor: resimden önce sohbet modeli bellekten çıkar, sonraki cevapta kendisi geri yüklenir."""
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
+            async with s.post("http://127.0.0.1:11434/api/generate", json={"model": MODEL, "keep_alive": 0}) as r:
+                await r.read()
+            for _ in range(20):
+                async with s.get("http://127.0.0.1:11434/api/ps") as r:
+                    if not (await r.json()).get("models"):
+                        return
+                await asyncio.sleep(0.5)
+    except Exception as e:
+        print("model bosaltma hatasi:", type(e).__name__)
+
+
 async def resim_anlat(ek):
-    """Resmi Gemma'ya gösterir, İngilizce açıklamasını döndürür. Sohbet modelini etkilemez."""
+    """Resmi RESIM_MODEL'e gösterir, İngilizce açıklamasını döndürür. Bitince model bellekten çıkar."""
     import base64
     veri = await ek.read()
     try:  # küçült: daha az veri, daha hızlı
         import io
         from PIL import Image
         im = Image.open(io.BytesIO(veri)).convert("RGB")
-        im.thumbnail((768, 768))
+        im.thumbnail((512, 512))  # büyüdükçe işlemcide çok yavaşlıyor
         bio = io.BytesIO()
         im.save(bio, "JPEG", quality=85)
         veri = bio.getvalue()
     except Exception:
         pass
-    istek = {"model": RESIM_MODEL, "stream": False, "think": False, "keep_alive": "10m",
-             "options": {"num_predict": 110, "temperature": 0.2, "num_ctx": 1024},
+    istek = {"model": RESIM_MODEL, "stream": False, "think": False, "keep_alive": 0,
+             "options": {"num_predict": 130, "temperature": 0.2, "num_ctx": 2048},
              "messages": [{"role": "user",
                            "content": "Describe this image factually in English in 2-3 short sentences: main subjects, "
                                       "objects, colors, setting, any visible text. Do not guess names of real people.",
                            "images": [base64.b64encode(veri).decode()]}]}
+    await sohbet_modelini_bosalt()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=420)) as s:
         async with s.post("http://127.0.0.1:11434/api/chat", json=istek) as r:
-            r.raise_for_status()
-            return (await r.json())["message"]["content"].strip()[:1200]
+            if r.status != 200:
+                raise RuntimeError(f"{r.status} {(await r.text())[:200]}")
+            acik = (await r.json())["message"]["content"].strip()[:1200]
+    if not acik:
+        raise RuntimeError("bos cevap")
+    return acik
 
 
 KOD_ISTEGI = re.compile(
@@ -600,11 +621,12 @@ async def cevapla(m, metin, resim=None):
         try:
             if resim:
                 try:
+                    await durum.edit(content="🖼️ Resme bakıyorum, 2-3 dakika sürebilir...", allowed_mentions=YOK)
                     acik = await resim_anlat(resim)
                     metin = (f"{metin}\n[Mesajla birlikte bir resim geldi. Resmin otomatik açıklaması (İngilizce): "
                              f"{acik}\nBu resmi kendin görmüşsün gibi, açıklamaya sadık kalarak Türkçe cevap ver.]")
                 except Exception as e:
-                    print("resim hatasi:", type(e).__name__)
+                    print("resim hatasi:", type(e).__name__, e)
                     return await durum.edit(content="Resmi şu an çözemedim, bir daha dener misin?",
                                             allowed_mentions=YOK)
             cevap = await sor("ceyo0134" if sahip else m.author.display_name, metin, gecmis, sahip)
