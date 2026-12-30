@@ -10,7 +10,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install -q -r requirements.txt
-      - run: HAZIR_DIR=/tmp/hazir bash .github/scripts/modeller.sh 2>&1 | tail -4
+      - run: |
+          HAZIR_DIR=/tmp/hazir nohup bash .github/scripts/modeller.sh > /tmp/m.log 2>&1 < /dev/null &
+          for n in $(seq 200); do for a in sohbet filtre resim; do [ -e /tmp/hazir/$a ] && [ ! -e /tmp/g_$a ] && touch /tmp/g_$a && echo "SONUC $a hazir $((n*5)) sn"; done; [ -e /tmp/g_resim ] && [ -e /tmp/g_filtre ] && break; sleep 5; done
+          grep -E "calismadi|inmedi|indi|hazir|bitti" /tmp/m.log | sed 's/^/SONUC /'
       - env: {DISCORD_TOKEN: x, OWNER_ID: "5"}
         run: |
           python -u - <<'PY'

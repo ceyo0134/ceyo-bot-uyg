@@ -499,6 +499,21 @@ async def gemma_kontrol(m):
         await resim_tepki(m, 0.99)
 
 
+async def sohbet_modelini_bosalt():
+    """İki model 16 GB belleğe birlikte sığmıyor: resimden önce sohbet modeli bellekten çıkar, sonraki cevapta kendisi geri yüklenir."""
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as s:
+            async with s.post("http://127.0.0.1:11434/api/generate", json={"model": MODEL, "keep_alive": 0}) as r:
+                await r.read()
+            for _ in range(20):
+                async with s.get("http://127.0.0.1:11434/api/ps") as r:
+                    if not (await r.json()).get("models"):
+                        return
+                await asyncio.sleep(0.5)
+    except Exception as e:
+        print("model bosaltma hatasi:", type(e).__name__)
+
+
 async def resim_anlat(ek):
     """Resmi RESIM_MODEL'e gösterir, İngilizce açıklamasını döndürür. Bitince model bellekten çıkar."""
     import base64
@@ -507,7 +522,7 @@ async def resim_anlat(ek):
         import io
         from PIL import Image
         im = Image.open(io.BytesIO(veri)).convert("RGB")
-        im.thumbnail((640, 640))
+        im.thumbnail((512, 512))  # büyüdükçe işlemcide çok yavaşlıyor
         bio = io.BytesIO()
         im.save(bio, "JPEG", quality=85)
         veri = bio.getvalue()
@@ -519,6 +534,7 @@ async def resim_anlat(ek):
                            "content": "Describe this image factually in English in 2-3 short sentences: main subjects, "
                                       "objects, colors, setting, any visible text. Do not guess names of real people.",
                            "images": [base64.b64encode(veri).decode()]}]}
+    await sohbet_modelini_bosalt()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=420)) as s:
         async with s.post("http://127.0.0.1:11434/api/chat", json=istek) as r:
             if r.status != 200:
@@ -603,8 +619,11 @@ async def cevapla(m, metin, resim=None):
     durum = await m.reply(BEKLE, allowed_mentions=YOK)
     async with m.channel.typing():
         try:
+            if resim and not hazir("resim"):
+                return await durum.edit(content="⏳ Resim modelim daha yükleniyor, birkaç dakika sonra tekrar at.", allowed_mentions=YOK)
             if resim:
                 try:
+                    await durum.edit(content="🖼️ Resme bakıyorum, 2-3 dakika sürebilir...", allowed_mentions=YOK)
                     acik = await resim_anlat(resim)
                     metin = (f"{metin}\n[Mesajla birlikte bir resim geldi. Resmin otomatik açıklaması (İngilizce): "
                              f"{acik}\nBu resmi kendin görmüşsün gibi, açıklamaya sadık kalarak Türkçe cevap ver.]")
