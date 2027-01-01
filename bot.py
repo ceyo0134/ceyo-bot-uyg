@@ -521,7 +521,9 @@ async def resim_anlat(ek):
     try:  # küçült: daha az veri, daha hızlı
         import io
         from PIL import Image
-        im = Image.open(io.BytesIO(veri)).convert("RGB")
+        im = Image.open(io.BytesIO(veri)).convert("RGBA")
+        zemin = Image.new("RGBA", im.size, (128, 128, 128, 255))  # saydam resimde siyah da beyaz da görünsün
+        im = Image.alpha_composite(zemin, im).convert("RGB")
         im.thumbnail((512, 512))  # büyüdükçe işlemcide çok yavaşlıyor
         bio = io.BytesIO()
         im.save(bio, "JPEG", quality=85)
@@ -531,8 +533,10 @@ async def resim_anlat(ek):
     istek = {"model": RESIM_MODEL, "stream": False, "think": False, "keep_alive": 0,
              "options": {"num_predict": 130, "temperature": 0.2, "num_ctx": 2048},
              "messages": [{"role": "user",
-                           "content": "Describe this image factually in English in 2-3 short sentences: main subjects, "
-                                      "objects, colors, setting, any visible text. Do not guess names of real people.",
+                           "content": "Describe this image factually in English in 2-4 short sentences. If you recognize a logo, brand, "
+                                      "app, game, fictional character or famous place, say its name first. Then main subjects, "
+                                      "colors, setting, and any visible text exactly. If unsure of a name, say 'maybe'. "
+                                      "Do not guess names of real people.",
                            "images": [base64.b64encode(veri).decode()]}]}
     await sohbet_modelini_bosalt()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=420)) as s:
