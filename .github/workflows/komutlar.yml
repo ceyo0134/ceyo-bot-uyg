@@ -4,51 +4,27 @@ permissions: {}
 jobs:
   dene:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3-vl:2b-instruct", "qwen3-vl:4b-instruct", "qwen3-vl:8b-instruct", "gemma3:12b"]
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
-      - run: pip install -q -r requirements.txt
       - run: |
-          HAZIR_DIR=/tmp/hazir nohup bash .github/scripts/modeller.sh > /tmp/m.log 2>&1 < /dev/null &
-          for n in $(seq 200); do for a in sohbet filtre resim; do [ -e /tmp/hazir/$a ] && [ ! -e /tmp/g_$a ] && touch /tmp/g_$a && echo "SONUC $a hazir $((n*5)) sn"; done; [ -e /tmp/g_resim ] && [ -e /tmp/g_filtre ] && break; sleep 5; done
-          grep -E "calismadi|inmedi|indi|hazir|bitti" /tmp/m.log | sed 's/^/SONUC /'
-      - env: {DISCORD_TOKEN: x, OWNER_ID: "5"}
-        run: |
-          python -u - <<'PY'
-          import asyncio, io, time, subprocess, sys
-          import discord; discord.Client.run = lambda *a, **k: None
-          ns = {"__name__": "bot"}; exec(compile(open("bot.py", encoding="utf-8").read(), "bot.py", "exec"), ns)
-          from PIL import Image, ImageDraw, ImageFont
-          def yaz(*a): print("SONUC", *a, "| bellek", subprocess.run("free -m | awk 'NR==2{print $7} NR==3{print \"swap\",$3}' | tr '\\n' ' '", shell=True, capture_output=True, text=True).stdout)
-          im = Image.new("RGB", (1280, 850), (120, 190, 255)); d = ImageDraw.Draw(im)
-          d.rectangle((0, 600, 1280, 850), fill=(60, 160, 60)); d.ellipse((1000, 50, 1160, 210), fill=(255, 220, 0))
-          d.rectangle((200, 400, 700, 570), fill=(210, 20, 20)); d.rectangle((310, 300, 580, 400), fill=(210, 20, 20))
-          for x in (300, 600): d.ellipse((x-58, 510, x+58, 630), fill=(20, 20, 20))
-          d.text((730, 670), "MERHABA", fill="white", font=ImageFont.load_default(100)); b = io.BytesIO(); im.save(b, "PNG")
-          class Ek:
-              async def read(self): return b.getvalue()
-          class D:
-              async def edit(self, content=None, **k): yaz("BOT CEVABI:", content)
-          class M:
-              content = "x"; reference = None; guild = None; author = type("A", (), {"name": "ali", "id": 8, "display_name": "ali"})()
-              class channel:
-                  id = 1
-                  @staticmethod
-                  def typing():
-                      class C:
-                          async def __aenter__(s): pass
-                          async def __aexit__(s, *a): pass
-                      return C()
-              async def reply(self, *a, **k): return D()
-          async def g(m): return []
-          ns["gecmis_al"] = g
-          async def main():
-              yaz("basta"); ns["filtre_yukle"](); ns["resim_filtre_yukle"](); yaz("filtreler yuklu")
-              for n in range(3):
-                  t = time.time(); print("SONUC aciklama:", await ns["resim_anlat"](Ek())); yaz(f"{time.time()-t:.0f} sn")
-              t = time.time(); await ns["cevapla"](M(), "Bu resimde ne var, bir bak.", Ek()); yaz(f"toplam {time.time()-t:.0f} sn")
-          asyncio.run(main())
+          pip install -q pillow requests cairosvg; npm pack --silent simple-icons@13; tar xzf simple-icons-*.tgz
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama; sleep 5
+          docker exec ollama ollama pull ${{ matrix.model }} >/dev/null 2>&1 || echo "SONUC inmedi"
+          python - <<'PY'
+          import base64, io, time, requests, cairosvg, subprocess
+          from PIL import Image
+          M = "${{ matrix.model }}"
+          P = ("Describe this image factually in English in 2-4 short sentences. If you recognize a logo, brand, app, game, character or famous place, "
+               "say its name first. Then main subjects, colors, setting, and any visible text exactly. If unsure of a name, say 'maybe'.")
+          for ad, renk in (("whatsapp", "#25D366"), ("spotify", "#1DB954"), ("discord", "#5865F2"), ("bmw", "#0066B1"), ("android", "#34A853"), ("steam", "#1b2838")):
+              svg = open(f"package/icons/{ad}.svg").read().replace("<svg ", '<svg fill="white" ', 1)
+              p = Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode(), output_width=300))).convert("RGBA")
+              im = Image.new("RGB", (512, 512), renk); im.paste(p, (106, 106), p); b = io.BytesIO(); im.save(b, "JPEG")
+              t = time.time()
+              r = requests.post("http://127.0.0.1:11434/api/chat", timeout=600, json={"model": M, "stream": False, "think": False, "keep_alive": 0, "options": {"num_predict": 130, "temperature": 0.2, "num_ctx": 2048}, "messages": [{"role": "user", "content": P, "images": [base64.b64encode(b.getvalue()).decode()]}]})
+              print("SONUC", M, ad, r.status_code, f"{time.time()-t:.0f} sn", (r.json().get("message", {}).get("content") or r.text)[:200].replace("\n", " "), flush=True)
           PY
-          sudo dmesg | grep -iE "out of memory|oom-kill" | tail -3 | sed 's/^/SONUC OOM /'
